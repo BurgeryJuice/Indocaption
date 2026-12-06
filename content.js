@@ -14,14 +14,19 @@
   let translatedVideoSignature = "";
   let translationJobId = 0;
   let activeAbortController = null;
+  let summaryAbortController = null;
+  let transcriptTimeoutId = null;
   let lastRenderedIndex = -1;
 
-  // Global Serialized Rate Limiter (strictly <= 14 RPM across all features & tabs)
-  const BASE_GAP_MS = 4200;
+  // Global Cross-Tab & Priority-Aware Rate Limiter (respects free-tier RPM/TPM/RPD)
+  const BASE_GAP_MS = 4500;
   let dynamicGapMs = BASE_GAP_MS;
-  const MAX_GAP_MS = 16000;
+  const MAX_GAP_MS = 20000;
   let lastGeminiCallTime = 0;
-  let apiQueueTail = Promise.resolve();
+  let highPriorityPendingCount = 0;
+  let isApiLoopRunning = false;
+  const priorityApiQueue = [];
+  const backgroundApiQueue = [];
 
   // Phase 1, 2 & 3 UI / Study State
   let uiPrefs = { fontSize: 18, opacity: 0.92, snapTop: false };
@@ -30,28 +35,70 @@
   let activeDrawer = null; // null | "glossary" | "notes" | "quiz" | "stats"
   let pausedByOverlay = false;
 
-  // Phase 3 State
+  // Phase 3 & Export State
   let videoNotes = []; // { id, time, eng, trans, comment }
   let quizQuestions = []; // { question, options, answerIndex, explanation, timestamp }
   let quizAnswers = {};
   let quizLoading = false;
   let quizFocusMode = "watched"; // "watched" | "hotspots"
   let cheatSheetLoading = false;
+  let summaryLoading = false;
 
   const translationCache = new Map();
   const termExplainCache = new Map();
+  const summaryCache = new Map();
   let builtInTranslator = null;
   let currentTranslatorLang = "";
 
+  // All 22 Official Languages of India (Eighth Schedule)
   const LANG_SCRIPTS = {
-    kn: "Kannada in native Kannada script (ಕನ್ನಡ ಲಿಪಿ)",
+    as: "Assamese in native Assamese script (অসমীয়া)",
+    bn: "Bengali in native Bengali script (বাংলা)",
+    brx: "Bodo in native Devanagari script (बड़ो)",
+    doi: "Dogri in native Devanagari script (डोगरी)",
+    gu: "Gujarati in native Gujarati script (ગુજરાતી)",
     hi: "Hindi in native Devanagari script (हिन्दी)",
+    kn: "Kannada in native Kannada script (ಕನ್ನಡ ಲಿಪಿ)",
+    ks: "Kashmiri in native Perso-Arabic script (کٲشُر)",
+    kok: "Konkani in native Devanagari script (कोंकणी)",
+    mai: "Maithili in native Devanagari script (मैथिली)",
+    ml: "Malayalam in native Malayalam script (മലയാളം)",
+    mni: "Manipuri (Meitei) in native Meitei Mayek script (ꯃꯩꯇꯩꯂꯣꯟ)",
+    mr: "Marathi in native Devanagari script (मराठी)",
+    ne: "Nepali in native Devanagari script (नेपाली)",
+    or: "Odia in native Odia script (ଓଡ଼ିଆ)",
+    pa: "Punjabi in native Gurmukhi script (ਪੰਜਾਬੀ)",
+    sa: "Sanskrit in native Devanagari script (संस्कृतम्)",
+    sat: "Santali in native Ol Chiki script (ᱥᱟᱱᱛᱟᱲᱤ)",
+    sd: "Sindhi in native Devanagari or Perso-Arabic script (सिन्धी / سنڌي)",
     ta: "Tamil in native Tamil script (தமிழ்)",
     te: "Telugu in native Telugu script (తెలుగు)",
-    mr: "Marathi in native Devanagari script (मराठी)",
-    bn: "Bengali in native Bengali script (বাংলা)",
-    ml: "Malayalam in native Malayalam script (മലയാളം)",
-    gu: "Gujarati in native Gujarati script (ગુજરાતી)"
+    ur: "Urdu in native Perso-Arabic Nastaliq script (اردو)"
+  };
+
+  const LANG_LABELS = {
+    as: "Assamese (অসমীয়া)",
+    bn: "Bengali (বাংলা)",
+    brx: "Bodo (बड़ो)",
+    doi: "Dogri (डोगरी)",
+    gu: "Gujarati (ગુજરાતી)",
+    hi: "Hindi (हिन्दी)",
+    kn: "Kannada (ಕನ್ನಡ)",
+    ks: "Kashmiri (کٲشُر)",
+    kok: "Konkani (कोंकणी)",
+    mai: "Maithili (मैथिली)",
+    ml: "Malayalam (മലയാളം)",
+    mni: "Manipuri (ꯃꯩꯇꯩꯂꯣꯟ)",
+    mr: "Marathi (मराठी)",
+    ne: "Nepali (नेपाली)",
+    or: "Odia (ଓଡ଼ିଆ)",
+    pa: "Punjabi (ਪੰਜਾਬੀ)",
+    sa: "Sanskrit (संस्कृतम्)",
+    sat: "Santali (ᱥᱟᱱᱛᱟᱲᱤ)",
+    sd: "Sindhi (सिन्धी / سنڌي)",
+    ta: "Tamil (தமிழ்)",
+    te: "Telugu (తెలుగు)",
+    ur: "Urdu (اردو)"
   };
 
   const FALLBACK_STEM_REGEX = /\b(algorithm|algorithms|array|asymptotic|bandwidth|binary|capacitor|calculus|compiler|complexity|current|derivative|differential|diode|eigenvalue|eigenvalues|eigenvector|electron|entropy|equation|equations|frequency|function|gradient|graph|impedance|inductor|integral|integration|interface|kernel|kinetic|laplace|linear|logarithm|matrix|matrices|momentum|node|nodes|oscillation|parameter|pointer|polynomial|potential|probability|quantum|recursion|resistance|resistor|scalar|semiconductor|theorem|thermodynamics|torque|transistor|variable|vector|vectors|velocity|voltage|wavelength)\b/gi;
@@ -75,7 +122,7 @@
   shadow.innerHTML = `
     <style>
       .box {
-        width: min(740px, 90vw);
+        width: min(860px, 94vw);
         min-height: 62px;
         box-sizing: border-box;
         background: rgba(10, 15, 28, 0.92);
@@ -128,8 +175,10 @@
         padding: 2px 7px;
         font-size: 11px;
         cursor: pointer;
+        white-space: nowrap;
       }
-      .pill-btn:hover { background: #334155; color: #fff; }
+      .pill-btn:hover:not(:disabled) { background: #334155; color: #fff; }
+      .pill-btn:disabled { opacity: 0.5; cursor: not-allowed; }
       .pill-btn.active {
         background: #0284c7;
         border-color: #38bdf8;
@@ -140,7 +189,13 @@
         border-color: rgba(253, 224, 71, 0.45);
         color: #fde047;
       }
-      .pill-btn.accent:hover { background: rgba(234, 179, 8, 0.32); }
+      .pill-btn.accent:hover:not(:disabled) { background: rgba(234, 179, 8, 0.32); }
+      .pill-btn.export {
+        background: rgba(16, 185, 129, 0.16);
+        border-color: rgba(52, 211, 153, 0.45);
+        color: #6ee7b7;
+      }
+      .pill-btn.export:hover:not(:disabled) { background: rgba(16, 185, 129, 0.3); }
       .opacity-slider {
         width: 46px;
         height: 4px;
@@ -159,6 +214,11 @@
         font-size: 12px;
         color: #38bdf8;
         font-weight: 500;
+      }
+      .status-actions {
+        display: flex;
+        gap: 6px;
+        margin-top: 2px;
       }
       .progress-track {
         width: 65%;
@@ -208,6 +268,8 @@
           <button class="pill-btn" id="notesBtn" title="Open Study Notepad Sidebar">Notes (0)</button>
           <button class="pill-btn accent" id="quizBtn" title="Open Active-Recall Quiz Sidebar">Quiz</button>
           <button class="pill-btn" id="statsBtn" title="Open Visual Analytics Dashboard">Stats</button>
+          <button class="pill-btn export" id="downloadTranscriptBtn" title="Download full bilingual transcript (.md) — 0 API calls">⬇ Transcript</button>
+          <button class="pill-btn export" id="downloadSummaryBtn" title="Download AI summary in target language (.md) — cached after 1st run">✨ Summary</button>
           <button class="pill-btn" id="fontSmallBtn" title="Small text">S</button>
           <button class="pill-btn active" id="fontMedBtn" title="Medium text">M</button>
           <button class="pill-btn" id="fontLargeBtn" title="Large text">L</button>
@@ -220,6 +282,11 @@
       <div class="status-dialog" id="statusDialog" style="display:none;">
         <div class="status-label" id="statusLabel">Initializing IndoCaption...</div>
         <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+        <div class="status-actions" id="statusActions" style="display:none;">
+          <button class="pill-btn active" id="retryTranscriptBtn">↻ Retry Fetch</button>
+          <button class="pill-btn" id="uploadSrtBtn">📂 Load .SRT / .VTT</button>
+          <input type="file" id="srtFileInput" accept=".srt,.vtt,.txt" style="display:none;" />
+        </div>
       </div>
       <div class="eng-sync" id="engText"></div>
       <div class="translated" id="captionText"></div>
@@ -317,7 +384,6 @@
         font-size: 12px;
         line-height: 1.45;
       }
-      /* Micro-explainer banner docked inside side panel */
       .explainer-card {
         background: rgba(30, 41, 59, 0.85);
         border: 1px solid rgba(253, 224, 71, 0.5);
@@ -363,7 +429,6 @@
         font-size: 11px;
         color: #fde047;
       }
-      /* Shared action buttons */
       .action-btn {
         background: rgba(30, 41, 59, 0.95);
         color: #e2e8f0;
@@ -374,21 +439,26 @@
         font-weight: 500;
         cursor: pointer;
       }
-      .action-btn:hover { background: #334155; color: #fff; }
+      .action-btn:hover:not(:disabled) { background: #334155; color: #fff; }
       .action-btn.primary {
         background: #0284c7;
         border-color: #38bdf8;
         color: #fff;
       }
-      .action-btn.primary:hover { background: #0369a1; }
+      .action-btn.primary:hover:not(:disabled) { background: #0369a1; }
       .action-btn.gold {
         background: rgba(234, 179, 8, 0.16);
         border-color: rgba(253, 224, 71, 0.45);
         color: #fde047;
       }
-      .action-btn.gold:hover { background: rgba(234, 179, 8, 0.28); }
+      .action-btn.gold:hover:not(:disabled) { background: rgba(234, 179, 8, 0.28); }
+      .action-btn.green {
+        background: rgba(16, 185, 129, 0.16);
+        border-color: rgba(52, 211, 153, 0.45);
+        color: #6ee7b7;
+      }
+      .action-btn.green:hover:not(:disabled) { background: rgba(16, 185, 129, 0.28); }
       .action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-      /* Glossary chips */
       .chip-wrap {
         display: flex;
         flex-wrap: wrap;
@@ -405,7 +475,6 @@
         cursor: pointer;
       }
       .stem-chip:hover { background: rgba(253, 224, 71, 0.25); }
-      /* Notes */
       .note-input-row {
         display: flex;
         gap: 5px;
@@ -453,7 +522,6 @@
         font-size: 11px;
       }
       .del-btn:hover { color: #f87171; }
-      /* Quiz */
       .quiz-card {
         background: rgba(30, 41, 59, 0.55);
         border: 1px solid rgba(148, 163, 184, 0.2);
@@ -497,7 +565,6 @@
         color: #cbd5e1;
         font-size: 11.5px;
       }
-      /* Visual Analytics Cards & Charts */
       .kpi-grid {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
@@ -640,10 +707,16 @@
   const notesBtn = shadow.getElementById("notesBtn");
   const quizBtn = shadow.getElementById("quizBtn");
   const statsBtn = shadow.getElementById("statsBtn");
+  const downloadTranscriptBtn = shadow.getElementById("downloadTranscriptBtn");
+  const downloadSummaryBtn = shadow.getElementById("downloadSummaryBtn");
   const opacitySlider = shadow.getElementById("opacitySlider");
   const snapBtn = shadow.getElementById("snapBtn");
   const statusDialog = shadow.getElementById("statusDialog");
   const statusLabel = shadow.getElementById("statusLabel");
+  const statusActions = shadow.getElementById("statusActions");
+  const retryTranscriptBtn = shadow.getElementById("retryTranscriptBtn");
+  const uploadSrtBtn = shadow.getElementById("uploadSrtBtn");
+  const srtFileInput = shadow.getElementById("srtFileInput");
   const progressFill = shadow.getElementById("progressFill");
   const engText = shadow.getElementById("engText");
   const captionText = shadow.getElementById("captionText");
@@ -705,86 +778,169 @@
     if (match) {
       const parsedSec = parseFloat(match[1]);
       if (!Number.isNaN(parsedSec) && parsedSec > 0) {
-        return Math.min(Math.ceil(parsedSec * 1000) + 1000, 65000);
+        return Math.min(Math.ceil(parsedSec * 1000) + 1200, 65000);
       }
     }
     return fallbackMs;
   }
 
-  // Serialized, single-flight Gemini API caller
-  function callGeminiSerialized(prompt, { temperature = 0.2, signal = null, onWaitStatus = null } = {}) {
-    const task = async () => {
+  function isDailyQuotaExhausted(errBodyText) {
+    return /PerDay|generate_content_free_tier_requests|limit:\s*0|daily/i.test(
+      errBodyText || ""
+    );
+  }
+
+  async function executeGeminiRequest(
+    prompt,
+    { temperature = 0.2, maxOutputTokens = 2048, signal = null, onWaitStatus = null } = {}
+  ) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    if (!prefs.apiKey) throw new Error("NO_API_KEY");
+
+    let fallbackBackoff = 6500;
+    for (let attempt = 0; attempt < 4; attempt++) {
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-      if (!prefs.apiKey) throw new Error("NO_API_KEY");
+      await waitUntilAdEnds(signal);
 
-      let fallbackBackoff = 6000;
-      for (let attempt = 0; attempt < 4; attempt++) {
-        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-        await waitUntilAdEnds(signal);
-
-        const store = await safeStorageGet("ic_global_cooldown_until");
-        const now = Date.now();
-        const cooldownUntil = Number(store.ic_global_cooldown_until) || 0;
-        if (cooldownUntil > now && cooldownUntil - now <= 65000) {
-          const waitMs = cooldownUntil - now;
-          if (onWaitStatus) onWaitStatus(Math.ceil(waitMs / 1000));
-          await sleep(waitMs);
-        }
-
-        const elapsed = Date.now() - lastGeminiCallTime;
-        if (elapsed < dynamicGapMs) {
-          await sleep(dynamicGapMs - elapsed);
-        }
-        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-
-        lastGeminiCallTime = Date.now();
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(
-            prefs.apiKey
-          )}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal,
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: {
-                responseMimeType: "application/json",
-                temperature,
-                thinkingConfig: { thinkingLevel: "LOW" }
-              }
-            })
-          }
-        );
-
-        if (res.status === 429 || res.status === 503) {
-          const errText = await res.text().catch(() => "");
-          const waitMs = parseGeminiRetryMs(errText, fallbackBackoff);
-          dynamicGapMs = Math.min(dynamicGapMs + 1500, MAX_GAP_MS);
-          safeStorageSet({ ic_global_cooldown_until: Date.now() + waitMs });
-          if (onWaitStatus) onWaitStatus(Math.ceil(waitMs / 1000));
-          await sleep(waitMs);
-          fallbackBackoff *= 2;
-          continue;
-        }
-
-        if (!res.ok) {
-          const errJson = await res.json().catch(() => ({}));
-          const msg = errJson?.error?.message || `HTTP ${res.status}`;
-          throw new Error(msg);
-        }
-
-        dynamicGapMs = Math.max(BASE_GAP_MS, dynamicGapMs - 200);
-        const data = await res.json();
-        return data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const store = await safeStorageGet([
+        "ic_global_cooldown_until",
+        "ic_last_gemini_call"
+      ]);
+      const now = Date.now();
+      const cooldownUntil = Number(store.ic_global_cooldown_until) || 0;
+      if (cooldownUntil > now && cooldownUntil - now <= 65000) {
+        const waitMs = cooldownUntil - now;
+        if (onWaitStatus) onWaitStatus(Math.ceil(waitMs / 1000));
+        await sleep(waitMs);
       }
 
-      throw new Error("RATE_LIMIT_TIMEOUT");
-    };
+      const sharedLastCall = Math.max(
+        lastGeminiCallTime,
+        Number(store.ic_last_gemini_call) || 0
+      );
+      const elapsed = Date.now() - sharedLastCall;
+      if (elapsed < dynamicGapMs) {
+        const gapWait = dynamicGapMs - elapsed;
+        if (gapWait > 1500 && onWaitStatus) {
+          onWaitStatus(Math.ceil(gapWait / 1000));
+        }
+        await sleep(gapWait);
+      }
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
-    const next = apiQueueTail.then(task, task);
-    apiQueueTail = next.catch(() => {});
-    return next;
+      const callTimestamp = Date.now();
+      lastGeminiCallTime = callTimestamp;
+      safeStorageSet({ ic_last_gemini_call: callTimestamp });
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(
+          prefs.apiKey
+        )}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature,
+              maxOutputTokens,
+              thinkingConfig: { thinkingLevel: "LOW" }
+            }
+          })
+        }
+      );
+
+      if (res.status === 429 || res.status === 503) {
+        const errText = await res.text().catch(() => "");
+        if (res.status === 429 && isDailyQuotaExhausted(errText)) {
+          throw new Error("DAILY_QUOTA_EXCEEDED");
+        }
+        const waitMs = parseGeminiRetryMs(errText, fallbackBackoff);
+        dynamicGapMs = Math.min(dynamicGapMs + 1500, MAX_GAP_MS);
+        safeStorageSet({ ic_global_cooldown_until: Date.now() + waitMs });
+        if (onWaitStatus) onWaitStatus(Math.ceil(waitMs / 1000));
+        await sleep(waitMs);
+        fallbackBackoff *= 2;
+        continue;
+      }
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        const msg = errJson?.error?.message || `HTTP ${res.status}`;
+        throw new Error(msg);
+      }
+
+      dynamicGapMs = Math.max(BASE_GAP_MS, dynamicGapMs - 200);
+      const data = await res.json();
+      return data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    }
+
+    throw new Error("RATE_LIMIT_TIMEOUT");
+  }
+
+  async function drainApiQueue() {
+    if (isApiLoopRunning) return;
+    isApiLoopRunning = true;
+    try {
+      while (priorityApiQueue.length > 0 || backgroundApiQueue.length > 0) {
+        const job =
+          priorityApiQueue.length > 0
+            ? priorityApiQueue.shift()
+            : backgroundApiQueue.shift();
+
+        try {
+          const result = await executeGeminiRequest(job.prompt, job.options);
+          job.resolve(result);
+        } catch (err) {
+          job.reject(err);
+        } finally {
+          if (job.priority) {
+            highPriorityPendingCount = Math.max(0, highPriorityPendingCount - 1);
+          }
+        }
+      }
+    } finally {
+      isApiLoopRunning = false;
+    }
+  }
+
+  function callGeminiSerialized(
+    prompt,
+    {
+      temperature = 0.2,
+      maxOutputTokens = 2048,
+      signal = null,
+      onWaitStatus = null,
+      priority = false
+    } = {}
+  ) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      if (priority) {
+        highPriorityPendingCount += 1;
+        priorityApiQueue.push({
+          prompt,
+          options: { temperature, maxOutputTokens, signal, onWaitStatus },
+          priority: true,
+          resolve,
+          reject
+        });
+      } else {
+        backgroundApiQueue.push({
+          prompt,
+          options: { temperature, maxOutputTokens, signal, onWaitStatus },
+          priority: false,
+          resolve,
+          reject
+        });
+      }
+      drainApiQueue();
+    });
   }
 
   function formatTimestamp(sec) {
@@ -796,6 +952,337 @@
   function stripBrackets(text) {
     return (text || "").replace(/\[\[(.+?)\]\]/g, "$1");
   }
+
+  function triggerMarkdownDownload(filename, content) {
+    const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  function updateExportButtonsState() {
+    const hasTranscript = activeCues.length > 0;
+    downloadTranscriptBtn.disabled = !hasTranscript;
+    downloadSummaryBtn.disabled = !hasTranscript || summaryLoading;
+  }
+
+  // Parse local .SRT or .VTT subtitle file as fallback
+  function parseSubtitleFile(rawText) {
+    const cleaned = rawText.replace(/\r/g, "").replace(/^WEBVTT[^\n]*\n+/, "");
+    const blocks = cleaned.split(/\n{2,}/);
+    const cues = [];
+
+    const toSec = (ts) => {
+      const parts = ts.trim().replace(",", ".").split(":").map(Number);
+      if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+      if (parts.length === 2) return parts[0] * 60 + parts[1];
+      return 0;
+    };
+
+    for (const block of blocks) {
+      const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+      const timeLineIdx = lines.findIndex((l) => l.includes("-->"));
+      if (timeLineIdx === -1) continue;
+      const [startStr, endStr] = lines[timeLineIdx].split("-->");
+      const text = lines
+        .slice(timeLineIdx + 1)
+        .join(" ")
+        .replace(/<[^>]*>/g, "")
+        .trim();
+      if (text) {
+        cues.push({ start: toSec(startStr), end: toSec(endStr), text });
+      }
+    }
+    return cues;
+  }
+
+  retryTranscriptBtn.addEventListener("click", () => {
+    statusActions.style.display = "none";
+    showStatus("Retrying transcript fetch...", 20);
+    startTranscriptWatchdog();
+    window.postMessage(
+      { source: "INDOCAPTION_CONTENT", type: "RETRY_FETCH" },
+      window.location.origin
+    );
+  });
+
+  uploadSrtBtn.addEventListener("click", () => srtFileInput.click());
+  srtFileInput.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const cues = parseSubtitleFile(String(reader.result || ""));
+      if (cues.length > 0) {
+        clearTranscriptWatchdog();
+        statusActions.style.display = "none";
+        translatedVideoSignature = `${currentVideoId}:manual:${cues.length}`;
+        showStatus(`Loaded ${cues.length} lines from file. Translating...`, 35);
+        processTranscript(cues);
+      } else {
+        showStatus("Could not parse subtitles from that file.", 100, true);
+      }
+    };
+    reader.readAsText(file);
+    srtFileInput.value = "";
+  });
+
+  // =========================================================================
+  // DOWNLOAD ENTIRE TRANSCRIPT FILE (.md — 0 API CALLS)
+  // =========================================================================
+  function downloadFullTranscript() {
+    if (activeCues.length === 0) {
+      downloadTranscriptBtn.textContent = "No Transcript";
+      setTimeout(() => {
+        downloadTranscriptBtn.textContent = "⬇ Transcript";
+      }, 2000);
+      return;
+    }
+
+    const title = document.title.replace(" - YouTube", "").trim() || "Lecture Transcript";
+    const langLabel = LANG_LABELS[prefs.targetLang] || prefs.targetLang.toUpperCase();
+    const translatedCount = activeCues.filter((c) => Boolean(c.translated)).length;
+
+    const lines = [
+      `# ${title} — Full Transcript`,
+      `**Source URL:** ${window.location.href}`,
+      `**Target Language:** ${langLabel}`,
+      `**Lines Translated:** ${translatedCount}/${activeCues.length}`,
+      `**Exported:** ${new Date().toLocaleString()}`,
+      "",
+      "---",
+      ""
+    ];
+
+    for (const cue of activeCues) {
+      const ts = formatTimestamp(cue.start);
+      const nativeLine = cue.translated ? stripBrackets(cue.translated).trim() : "";
+      lines.push(`### [${ts}]`);
+      if (nativeLine) {
+        lines.push(`- **${langLabel}:** ${nativeLine}`);
+      }
+      lines.push(`- **English:** ${cue.text}`);
+      lines.push("");
+    }
+
+    const safeId = (currentVideoId || "lecture").replace(/[^a-zA-Z0-9_-]/g, "_");
+    triggerMarkdownDownload(
+      `IndoCaption_Transcript_${safeId}_${prefs.targetLang}.md`,
+      lines.join("\n")
+    );
+
+    downloadTranscriptBtn.textContent = "✓ Transcript";
+    setTimeout(() => {
+      downloadTranscriptBtn.textContent = "⬇ Transcript";
+    }, 2200);
+  }
+
+  // =========================================================================
+  // DOWNLOAD AI TRANSCRIPT SUMMARY IN DESIRED LANGUAGE (.md)
+  // =========================================================================
+  function getSummaryDiskKey(videoId, targetLang, preserveStem) {
+    return `ic_summary_${videoId}_${targetLang}_${preserveStem ? 1 : 0}`;
+  }
+
+  async function loadCachedSummary(videoId, targetLang, preserveStem) {
+    const memKey = `${videoId}:${targetLang}:${preserveStem}`;
+    if (summaryCache.has(memKey)) return summaryCache.get(memKey);
+    if (!videoId) return null;
+
+    const diskKey = getSummaryDiskKey(videoId, targetLang, preserveStem);
+    const res = await safeStorageGet(diskKey);
+    if (res[diskKey]) {
+      summaryCache.set(memKey, res[diskKey]);
+      return res[diskKey];
+    }
+    return null;
+  }
+
+  async function saveCachedSummary(videoId, targetLang, preserveStem, markdownText) {
+    const memKey = `${videoId}:${targetLang}:${preserveStem}`;
+    summaryCache.set(memKey, markdownText);
+    if (!videoId) return;
+
+    const diskKey = getSummaryDiskKey(videoId, targetLang, preserveStem);
+    const res = await safeStorageGet("ic_summary_index");
+    const index = Array.isArray(res.ic_summary_index) ? res.ic_summary_index : [];
+    const nextIndex = [diskKey, ...index.filter((k) => k !== diskKey)];
+    const toRemove = nextIndex.slice(10);
+    const trimmedIndex = nextIndex.slice(0, 10);
+
+    if (toRemove.length > 0) safeStorageRemove(toRemove);
+    safeStorageSet({ [diskKey]: markdownText, ic_summary_index: trimmedIndex });
+  }
+
+  function buildCompactTranscriptForSummary(cues, maxChars = 12000) {
+    const maxSegments = 180;
+    const step = cues.length > maxSegments ? cues.length / maxSegments : 1;
+    const selected = [];
+    let totalChars = 0;
+
+    for (let i = 0; i < cues.length && selected.length < maxSegments; i += step) {
+      const c = cues[Math.floor(i)];
+      const line = `[${formatTimestamp(c.start)}] ${c.text}`;
+      if (totalChars + line.length + 1 > maxChars) break;
+      selected.push(line);
+      totalChars += line.length + 1;
+    }
+    return selected.join("\n");
+  }
+
+  async function downloadSummaryFile() {
+    if (summaryLoading) return;
+
+    if (activeCues.length === 0) {
+      downloadSummaryBtn.textContent = "No Transcript";
+      setTimeout(() => {
+        downloadSummaryBtn.textContent = "✨ Summary";
+      }, 2000);
+      return;
+    }
+
+    const safeId = (currentVideoId || "lecture").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const outFilename = `IndoCaption_Summary_${safeId}_${prefs.targetLang}.md`;
+
+    const cachedMd = await loadCachedSummary(
+      currentVideoId,
+      prefs.targetLang,
+      prefs.preserveStem
+    );
+    if (cachedMd) {
+      triggerMarkdownDownload(outFilename, cachedMd);
+      downloadSummaryBtn.textContent = "✓ Summary (Cached)";
+      setTimeout(() => {
+        downloadSummaryBtn.textContent = "✨ Summary";
+      }, 2200);
+      return;
+    }
+
+    if (!prefs.apiKey) {
+      downloadSummaryBtn.textContent = "Need API Key";
+      showStatus("Paste your Gemini API key in the IndoCaption popup to generate summaries.", 100);
+      setTimeout(() => {
+        downloadSummaryBtn.textContent = "✨ Summary";
+        hideStatus();
+      }, 3500);
+      return;
+    }
+
+    if (summaryAbortController) summaryAbortController.abort();
+    summaryAbortController = new AbortController();
+    const { signal } = summaryAbortController;
+
+    summaryLoading = true;
+    updateExportButtonsState();
+    downloadSummaryBtn.textContent = "Summarizing...";
+    if (activeDrawer === "notes") renderSideStudio();
+
+    try {
+      const compactTranscript = buildCompactTranscriptForSummary(activeCues, 12000);
+      const targetDesc = LANG_SCRIPTS[prefs.targetLang] || prefs.targetLang;
+      const langLabel = LANG_LABELS[prefs.targetLang] || prefs.targetLang.toUpperCase();
+      const stemInstruction = prefs.preserveStem
+        ? `Write all conversational explanations strictly in native ${targetDesc} Unicode script (no Romanized transliteration), while keeping technical STEM, science, math, and programming terms in English.`
+        : `Write the entire summary strictly in native ${targetDesc} Unicode script (no Romanized transliteration).`;
+
+      const prompt = `Summarize this lecture transcript into a clear, well-structured study summary in ${targetDesc}.
+Rules:
+1. ${stemInstruction}
+2. Cover the entire lecture from start to finish concisely.
+3. Return ONLY a valid JSON object with these exact keys:
+   - "title": string (translated lecture title/topic in ${targetDesc})
+   - "overview": string (3 to 4 sentences summarizing the main theme and conclusion)
+   - "keyTopics": array of 4 to 6 objects [{"timestamp": "MM:SS", "heading": "topic title", "summary": "2 sentences summarizing this section"}]
+   - "takeaways": array of 5 to 6 strings (key takeaways, definitions, or formulas)
+
+Transcript:
+${compactTranscript}`;
+
+      const raw = await callGeminiSerialized(prompt, {
+        temperature: 0.25,
+        maxOutputTokens: 1200,
+        signal,
+        priority: true,
+        onWaitStatus: (sec) => {
+          downloadSummaryBtn.textContent = `Rate limit (${sec}s)...`;
+        }
+      });
+
+      if (signal.aborted) return;
+
+      const parsed = JSON.parse(raw || "{}");
+      const rawTitle = document.title.replace(" - YouTube", "").trim() || "Lecture Summary";
+
+      const mdLines = [
+        `# ${parsed.title || rawTitle} — Lecture Summary`,
+        `**Original Video:** ${rawTitle}`,
+        `**Source URL:** ${window.location.href}`,
+        `**Summary Language:** ${langLabel}`,
+        `**Exported:** ${new Date().toLocaleString()}`,
+        "",
+        "---",
+        "",
+        "## Overview",
+        parsed.overview || "Summary generated from lecture transcript.",
+        ""
+      ];
+
+      if (Array.isArray(parsed.keyTopics) && parsed.keyTopics.length > 0) {
+        mdLines.push("## Section-by-Section Breakdown", "");
+        for (const topic of parsed.keyTopics) {
+          const ts = topic.timestamp ? `[${topic.timestamp}] ` : "";
+          mdLines.push(`### ${ts}${topic.heading || "Topic"}`);
+          mdLines.push(topic.summary || "");
+          mdLines.push("");
+        }
+      }
+
+      if (Array.isArray(parsed.takeaways) && parsed.takeaways.length > 0) {
+        mdLines.push("## Key Takeaways", "");
+        for (const item of parsed.takeaways) {
+          mdLines.push(`- ${item}`);
+        }
+        mdLines.push("");
+      }
+
+      const finalMarkdown = mdLines.join("\n");
+      await saveCachedSummary(
+        currentVideoId,
+        prefs.targetLang,
+        prefs.preserveStem,
+        finalMarkdown
+      );
+
+      triggerMarkdownDownload(outFilename, finalMarkdown);
+      downloadSummaryBtn.textContent = "✓ Summary";
+      setTimeout(() => {
+        downloadSummaryBtn.textContent = "✨ Summary";
+      }, 2500);
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      if (err?.message === "DAILY_QUOTA_EXCEEDED") {
+        downloadSummaryBtn.textContent = "Daily Quota Hit";
+        showStatus("Daily Gemini API quota reached (resets midnight PT).", 100);
+        setTimeout(hideStatus, 4500);
+      } else {
+        downloadSummaryBtn.textContent = "Retry Summary";
+      }
+      setTimeout(() => {
+        downloadSummaryBtn.textContent = "✨ Summary";
+      }, 2800);
+    } finally {
+      summaryLoading = false;
+      updateExportButtonsState();
+      if (activeDrawer === "notes") renderSideStudio();
+    }
+  }
+
+  downloadTranscriptBtn.addEventListener("click", downloadFullTranscript);
+  downloadSummaryBtn.addEventListener("click", downloadSummaryFile);
 
   function applyErgonomics() {
     captionText.style.fontSize = `${uiPrefs.fontSize}px`;
@@ -868,7 +1355,7 @@
     }
   });
 
-  // Phase 2: Click-a-Term Micro-Explainer (opens in right-side studio)
+  // Phase 2: Click-a-Term Micro-Explainer (priority lane + cached)
   async function explainStemTerm(term, contextSentence) {
     const video = document.querySelector("video");
     if (video && !video.paused) {
@@ -909,6 +1396,8 @@ Rules:
     try {
       const raw = await callGeminiSerialized(prompt, {
         temperature: 0.2,
+        maxOutputTokens: 450,
+        priority: true,
         onWaitStatus: (sec) => {
           explainerBody.textContent = `Waiting ${sec}s for API rate slot...`;
         }
@@ -916,9 +1405,11 @@ Rules:
       const parsed = JSON.parse(raw || "{}");
       termExplainCache.set(cacheKey, parsed);
       renderExplanation(parsed);
-    } catch (_) {
+    } catch (err) {
       explainerBody.textContent =
-        "Could not fetch explanation right now. Click Resume Video to continue.";
+        err?.message === "DAILY_QUOTA_EXCEEDED"
+          ? "Daily Gemini API quota reached (resets midnight PT)."
+          : "Could not fetch explanation right now. Click Resume Video to continue.";
     }
   }
 
@@ -983,7 +1474,7 @@ Rules:
     const lines = [
       `# ${title} — IndoCaption Study Notes`,
       `Source: ${window.location.href}`,
-      `Language: ${prefs.targetLang.toUpperCase()}`,
+      `Language: ${LANG_LABELS[prefs.targetLang] || prefs.targetLang.toUpperCase()}`,
       "",
       "---",
       ""
@@ -997,15 +1488,12 @@ Rules:
       lines.push("");
     }
 
-    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `IndoCaption_Notes_${currentVideoId || "lecture"}.md`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    triggerMarkdownDownload(
+      `IndoCaption_Notes_${currentVideoId || "lecture"}.md`,
+      lines.join("\n")
+    );
   }
 
-  // Export Faculty-Ready Visual Analytics Report (.md)
   function exportAnalyticsReport() {
     const title = document.title.replace(" - YouTube", "").trim() || "Lecture Analytics";
     const stats = computeLectureAnalytics();
@@ -1022,7 +1510,7 @@ Rules:
       `# IndoCaption Learning & Comprehension Report`,
       `**Lecture:** ${title}`,
       `**Video URL:** ${window.location.href}`,
-      `**Target Language:** ${prefs.targetLang.toUpperCase()} (STEM Terms Preserved in English)`,
+      `**Target Language:** ${LANG_LABELS[prefs.targetLang] || prefs.targetLang.toUpperCase()} (STEM Terms Preserved in English)`,
       "",
       "## 1. Comprehension & Vocabulary Metrics",
       `- **Lecture Progress:** ${stats.progressPct}% (${stats.translatedCount}/${stats.totalCues} cues translated)`,
@@ -1048,25 +1536,19 @@ Rules:
       ""
     ];
 
-    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `IndoCaption_Analytics_${currentVideoId || "report"}.md`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    triggerMarkdownDownload(
+      `IndoCaption_Analytics_${currentVideoId || "report"}.md`,
+      lines.join("\n")
+    );
   }
 
-  // Phase 3: 1-Click 5-Bullet Exam Cheat Sheet Generator
   async function generateExamCheatSheet() {
     if (!prefs.apiKey || activeCues.length === 0 || cheatSheetLoading) return;
     cheatSheetLoading = true;
     renderSideStudio();
 
     const targetDesc = LANG_SCRIPTS[prefs.targetLang] || prefs.targetLang;
-    const sampleTranscript = activeCues
-      .slice(0, 140)
-      .map((c) => `[${formatTimestamp(c.start)}] ${c.text}`)
-      .join("\n");
+    const sampleTranscript = buildCompactTranscriptForSummary(activeCues, 9000);
 
     const prompt = `Create a crisp 5-bullet Exam Revision Cheat Sheet from this lecture transcript for an Indian engineering student.
 Rules:
@@ -1077,7 +1559,11 @@ Transcript:
 ${sampleTranscript}`;
 
     try {
-      const raw = await callGeminiSerialized(prompt, { temperature: 0.25 });
+      const raw = await callGeminiSerialized(prompt, {
+        temperature: 0.25,
+        maxOutputTokens: 800,
+        priority: true
+      });
       const bullets = JSON.parse(raw || "[]");
 
       if (Array.isArray(bullets)) {
@@ -1094,14 +1580,12 @@ ${sampleTranscript}`;
         saveNotesForVideo();
       }
     } catch (_) {
-      // Recover cleanly
     } finally {
       cheatSheetLoading = false;
       if (activeDrawer === "notes") renderSideStudio();
     }
   }
 
-  // Phase 3: Checkpoint Auto-Quizzer (supports "watched" or "hotspots" mode)
   async function generateCheckpointQuiz(mode = "watched") {
     if (!prefs.apiKey || activeCues.length === 0 || quizLoading) return;
     const video = document.querySelector("video");
@@ -1118,7 +1602,6 @@ ${sampleTranscript}`;
 
     let sourceSlice = [];
     if (mode === "hotspots" && rewindHotspots.length > 0) {
-      // Collect cues around the user's top rewound timestamps
       const windows = rewindHotspots.slice(0, 3).map((h) => h.time);
       sourceSlice = activeCues.filter((c) =>
         windows.some((w) => c.start >= w - 15 && c.start <= w + 45)
@@ -1127,14 +1610,15 @@ ${sampleTranscript}`;
 
     if (sourceSlice.length < 5) {
       const currentSec = video && video.currentTime > 15 ? video.currentTime : 99999;
-      const watchedCues = activeCues.filter((c) => c.start <= currentSec).slice(-90);
-      sourceSlice = watchedCues.length >= 5 ? watchedCues : activeCues.slice(0, 90);
+      const watchedCues = activeCues.filter((c) => c.start <= currentSec).slice(-80);
+      sourceSlice = watchedCues.length >= 5 ? watchedCues : activeCues.slice(0, 80);
     }
 
     const transcriptBlock = sourceSlice
-      .slice(0, 90)
+      .slice(0, 80)
       .map((c) => `[${Math.floor(c.start)}s] ${c.text}`)
-      .join("\n");
+      .join("\n")
+      .slice(0, 7500);
 
     const targetDesc = LANG_SCRIPTS[prefs.targetLang] || prefs.targetLang;
     const focusNote =
@@ -1156,7 +1640,11 @@ Lecture Slice:
 ${transcriptBlock}`;
 
     try {
-      const raw = await callGeminiSerialized(prompt, { temperature: 0.3 });
+      const raw = await callGeminiSerialized(prompt, {
+        temperature: 0.3,
+        maxOutputTokens: 950,
+        priority: true
+      });
       const parsed = JSON.parse(raw || "[]");
       if (Array.isArray(parsed)) {
         quizQuestions = parsed.slice(0, 3);
@@ -1252,9 +1740,6 @@ ${transcriptBlock}`;
     sideHost.style.display = "flex";
     tabContent.textContent = "";
 
-    // =====================================================================
-    // TAB 1: STEM GLOSSARY
-    // =====================================================================
     if (activeDrawer === "glossary") {
       const terms = getExtractedStemTerms();
       const intro = document.createElement("div");
@@ -1289,9 +1774,6 @@ ${transcriptBlock}`;
       return;
     }
 
-    // =====================================================================
-    // TAB 2: BILINGUAL NOTEPAD & 5-BULLET EXAM CHEAT SHEET
-    // =====================================================================
     if (activeDrawer === "notes") {
       const btnRow = document.createElement("div");
       btnRow.style.display = "flex";
@@ -1311,10 +1793,24 @@ ${transcriptBlock}`;
       cheatBtn.addEventListener("click", generateExamCheatSheet);
       btnRow.appendChild(cheatBtn);
 
+      const dlTranscriptSideBtn = document.createElement("button");
+      dlTranscriptSideBtn.className = "action-btn green";
+      dlTranscriptSideBtn.textContent = "⬇ Full Transcript";
+      dlTranscriptSideBtn.disabled = activeCues.length === 0;
+      dlTranscriptSideBtn.addEventListener("click", downloadFullTranscript);
+      btnRow.appendChild(dlTranscriptSideBtn);
+
+      const dlSummarySideBtn = document.createElement("button");
+      dlSummarySideBtn.className = "action-btn green";
+      dlSummarySideBtn.textContent = summaryLoading ? "Summarizing..." : "✨ Download Summary";
+      dlSummarySideBtn.disabled = summaryLoading || activeCues.length === 0;
+      dlSummarySideBtn.addEventListener("click", downloadSummaryFile);
+      btnRow.appendChild(dlSummarySideBtn);
+
       if (videoNotes.length > 0) {
         const expBtn = document.createElement("button");
         expBtn.className = "action-btn";
-        expBtn.textContent = "Export .md";
+        expBtn.textContent = "Export Notes .md";
         expBtn.addEventListener("click", exportNotesMarkdown);
         btnRow.appendChild(expBtn);
       }
@@ -1350,7 +1846,7 @@ ${transcriptBlock}`;
         const empty = document.createElement("div");
         empty.style.color = "#94a3b8";
         empty.textContent =
-          "Pin any translated line during the lecture or click '✨ 5-Bullet Cheat Sheet' to auto-generate exam notes.";
+          "Pin any translated line during the lecture, generate a 5-Bullet Cheat Sheet, or download the Full Transcript and Summary files above.";
         tabContent.appendChild(empty);
         return;
       }
@@ -1402,9 +1898,6 @@ ${transcriptBlock}`;
       return;
     }
 
-    // =====================================================================
-    // TAB 3: CHECKPOINT ACTIVE-RECALL QUIZZER
-    // =====================================================================
     if (activeDrawer === "quiz") {
       const topControls = document.createElement("div");
       topControls.style.display = "flex";
@@ -1513,16 +2006,12 @@ ${transcriptBlock}`;
       return;
     }
 
-    // =====================================================================
-    // TAB 4: VISUAL LEARNING & COMPREHENSION ANALYTICS DASHBOARD
-    // =====================================================================
     if (activeDrawer === "stats") {
       const stats = computeLectureAnalytics();
       const topTerms = getExtractedStemTerms()
         .sort((a, b) => b.count - a.count)
         .slice(0, 5);
 
-      // 1. Top KPI Summary Cards
       const kpiGrid = document.createElement("div");
       kpiGrid.className = "kpi-grid";
       kpiGrid.innerHTML = `
@@ -1541,7 +2030,6 @@ ${transcriptBlock}`;
       `;
       tabContent.appendChild(kpiGrid);
 
-      // 2. Donut / Pie Chart: Bilingual Scaffold Ratio (Native Script vs. Preserved STEM)
       const r = 26;
       const circumference = 2 * Math.PI * r;
       const stemDash = (stats.stemPct / 100) * circumference;
@@ -1572,7 +2060,6 @@ ${transcriptBlock}`;
       `;
       tabContent.appendChild(donutCard);
 
-      // 3. Interactive Horizontal Bar Graph: Top 5 Core STEM Concepts (Click to jump!)
       const barCard = document.createElement("div");
       barCard.className = "chart-card";
       const barHeader = document.createElement("div");
@@ -1612,7 +2099,6 @@ ${transcriptBlock}`;
       }
       tabContent.appendChild(barCard);
 
-      // 4. Interactive Rewind Heatmap Timeline + Functional Weak-Spot Quiz Action
       const heatCard = document.createElement("div");
       heatCard.className = "chart-card";
       const heatTitle = document.createElement("div");
@@ -1693,16 +2179,38 @@ ${transcriptBlock}`;
     activeDrawer === "stats" ? closeSidePanel() : openSidePanel("stats");
   });
 
-  function showStatus(text, percent) {
+  function showStatus(text, percent, showFallbackButtons = false) {
     if (!prefs.enabled || isYouTubeAdPlaying()) return;
     captionBox.style.display = "flex";
     statusDialog.style.display = "flex";
     statusLabel.textContent = text;
     progressFill.style.width = `${Math.min(100, Math.max(0, percent))}%`;
+    statusActions.style.display = showFallbackButtons ? "flex" : "none";
   }
 
   function hideStatus() {
     statusDialog.style.display = "none";
+    statusActions.style.display = "none";
+  }
+
+  function clearTranscriptWatchdog() {
+    if (transcriptTimeoutId) {
+      clearTimeout(transcriptTimeoutId);
+      transcriptTimeoutId = null;
+    }
+  }
+
+  function startTranscriptWatchdog() {
+    clearTranscriptWatchdog();
+    transcriptTimeoutId = setTimeout(() => {
+      if (activeCues.length === 0) {
+        showStatus(
+          "No captions found on this video (subtitles may be disabled by creator).",
+          100,
+          true
+        );
+      }
+    }, 12000);
   }
 
   // Viewport-clamped draggable positioning via toolbar handle
@@ -1784,7 +2292,6 @@ ${transcriptBlock}`;
     safeStorageSet({ [key]: mapObj, ic_cache_index: trimmedIndex });
   }
 
-  // Primary Engine: Indexed-Key Gemini 3.5 Flash-Lite
   async function translateWithGemini(lines, targetLang, preserveStem, signal, onWaitStatus) {
     const targetDesc = LANG_SCRIPTS[targetLang] || targetLang;
     const rule = preserveStem
@@ -1802,7 +2309,9 @@ ${JSON.stringify(indexedInput)}`;
 
     const rawText = await callGeminiSerialized(prompt, {
       temperature: 0.2,
+      maxOutputTokens: 2048,
       signal,
+      priority: false,
       onWaitStatus
     });
 
@@ -1819,7 +2328,6 @@ ${JSON.stringify(indexedInput)}`;
     throw new Error("INCOMPLETE_JSON");
   }
 
-  // Backup Engine: Chrome Built-In On-Device Translator API
   async function translateWithChromeAI(lines, targetLang, preserveStem) {
     if (!("Translator" in self)) return null;
     try {
@@ -1901,6 +2409,7 @@ ${JSON.stringify(indexedInput)}`;
     });
 
     lastRenderedIndex = -1;
+    updateExportButtonsState();
     updateGlossaryBadge();
     syncToVideoTime();
 
@@ -1921,6 +2430,11 @@ ${JSON.stringify(indexedInput)}`;
 
     while (batches.length > 0) {
       if (signal.aborted || jobId !== translationJobId) return;
+
+      while (highPriorityPendingCount > 0) {
+        if (signal.aborted || jobId !== translationJobId) return;
+        await sleep(300);
+      }
 
       const video = document.querySelector("video");
       const nowTime = video && !isYouTubeAdPlaying() ? video.currentTime : 0;
@@ -1973,6 +2487,13 @@ ${JSON.stringify(indexedInput)}`;
       if (signal.aborted || jobId !== translationJobId) return;
 
       if (!translatedLines) {
+        if (lastErrMsg === "DAILY_QUOTA_EXCEEDED") {
+          showStatus(
+            "Daily Gemini API quota reached (resets midnight PT). Full English transcript still downloadable.",
+            100
+          );
+          return;
+        }
         const isAuthError = /API key|PERMISSION_DENIED|403|400/i.test(lastErrMsg);
         if (isAuthError || !apiKey) {
           showStatus(
@@ -2084,6 +2605,7 @@ ${JSON.stringify(indexedInput)}`;
 
     if (msg.type === "VIDEO_CHANGED" && msg.videoId !== currentVideoId) {
       if (activeAbortController) activeAbortController.abort();
+      if (summaryAbortController) summaryAbortController.abort();
       currentVideoId = msg.videoId;
       translatedVideoSignature = "";
       activeCues = [];
@@ -2095,14 +2617,17 @@ ${JSON.stringify(indexedInput)}`;
       explainerCard.style.display = "none";
       engText.textContent = "";
       captionText.textContent = "";
+      updateExportButtonsState();
       updateGlossaryBadge();
       loadNotesForVideo(currentVideoId);
       showStatus("Fetching lecture transcript...", 15);
+      startTranscriptWatchdog();
     }
 
     if (msg.type === "TRANSCRIPT_READY" && Array.isArray(msg.cues)) {
       const sig = `${msg.videoId}:${msg.cues.length}`;
       if (sig === translatedVideoSignature) return;
+      clearTranscriptWatchdog();
       translatedVideoSignature = sig;
       currentVideoId = msg.videoId;
       loadNotesForVideo(currentVideoId);
@@ -2115,6 +2640,7 @@ ${JSON.stringify(indexedInput)}`;
     prefs = { ...prefs, ...res };
     prefsLoaded = true;
     applyErgonomics();
+    updateExportButtonsState();
     if (!prefs.enabled) {
       captionBox.style.display = "none";
       return;
