@@ -45,10 +45,6 @@ Selecting any study module opens a full-height **370px Right-Side Study Studio**
 
 ### Step 1: Clone or Download the Repository
 
-```bash
-git clone https://github.com/<your-username>/<your-repo-name>.git
-```
-
 Alternatively, select **Code -> Download ZIP** on GitHub and extract the archive. Verify that `manifest.json`, `content.js`, `page_hook.js`, `popup.html`, and `popup.js` reside in the root directory of the extracted folder.
 
 ### Step 2: Load the Unpacked Extension in Chrome
