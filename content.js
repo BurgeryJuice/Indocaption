@@ -5,7 +5,13 @@
   const oldSide = document.getElementById("indocaption-side-host");
   if (oldSide) oldSide.remove();
 
-  let prefs = { targetLang: "kn", apiKey: "", preserveStem: true, enabled: true };
+  let prefs = {
+    targetLang: "kn",
+    captionColor: "#ffffff",
+    apiKey: "",
+    preserveStem: true,
+    enabled: true
+  };
   let prefsLoaded = false;
   let pendingCues = null;
 
@@ -28,19 +34,20 @@
   const priorityApiQueue = [];
   const backgroundApiQueue = [];
 
-  // Phase 1, 2 & 3 UI / Study State
+  // UI & Study Studio State
   let uiPrefs = { fontSize: 18, opacity: 0.92, snapTop: false };
   let rewindHotspots = []; // { time, label, count }
   let lastKnownTime = 0;
   let activeDrawer = null; // null | "glossary" | "notes" | "quiz" | "stats"
   let pausedByOverlay = false;
 
-  // Phase 3 & Export State
+  // Notes, Quiz & Export State
   let videoNotes = []; // { id, time, eng, trans, comment }
   let quizQuestions = []; // { question, options, answerIndex, explanation, timestamp }
   let quizAnswers = {};
   let quizLoading = false;
-  let quizFocusMode = "watched"; // "watched" | "hotspots"
+  let quizFocusMode = "watched"; // "watched" | "full" | "hotspots"
+  let quizTargetCount = 3; // 3 | 10
   let cheatSheetLoading = false;
   let summaryLoading = false;
 
@@ -104,7 +111,7 @@
   const FALLBACK_STEM_REGEX = /\b(algorithm|algorithms|array|asymptotic|bandwidth|binary|capacitor|calculus|compiler|complexity|current|derivative|differential|diode|eigenvalue|eigenvalues|eigenvector|electron|entropy|equation|equations|frequency|function|gradient|graph|impedance|inductor|integral|integration|interface|kernel|kinetic|laplace|linear|logarithm|matrix|matrices|momentum|node|nodes|oscillation|parameter|pointer|polynomial|potential|probability|quantum|recursion|resistance|resistor|scalar|semiconductor|theorem|thermodynamics|torque|transistor|variable|vector|vectors|velocity|voltage|wavelength)\b/gi;
 
   // =========================================================================
-  // 1. BOTTOM FLOATING CAPTION BAR (Focused purely on subtitles & ergonomics)
+  // 1. BOTTOM FLOATING CAPTION BAR (Subtitles, Color & Ergonomics)
   // =========================================================================
   const host = document.createElement("div");
   host.id = "indocaption-host";
@@ -122,7 +129,10 @@
   shadow.innerHTML = `
     <style>
       .box {
-        width: min(860px, 94vw);
+        --stem-color: #fde047;
+        --stem-bg: rgba(253, 224, 71, 0.16);
+        --stem-border: rgba(253, 224, 71, 0.78);
+        width: min(880px, 95vw);
         min-height: 62px;
         box-sizing: border-box;
         background: rgba(10, 15, 28, 0.92);
@@ -196,8 +206,34 @@
         color: #6ee7b7;
       }
       .pill-btn.export:hover:not(:disabled) { background: rgba(16, 185, 129, 0.3); }
+      .color-control {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        background: rgba(30, 41, 59, 0.9);
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        border-radius: 5px;
+        padding: 1px 4px;
+      }
+      .color-picker {
+        width: 18px;
+        height: 16px;
+        padding: 0;
+        border: none;
+        background: transparent;
+        cursor: pointer;
+      }
+      .color-dot {
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        border: 1px solid rgba(255, 255, 255, 0.4);
+        padding: 0;
+        cursor: pointer;
+      }
+      .color-dot:hover { transform: scale(1.15); }
       .opacity-slider {
-        width: 46px;
+        width: 44px;
         height: 4px;
         accent-color: #38bdf8;
         cursor: pointer;
@@ -242,21 +278,30 @@
       .translated {
         font-size: 18px;
         font-weight: 500;
-        line-height: 1.45;
+        line-height: 1.5;
         color: #ffffff;
         min-height: 25px;
       }
+      /* Distinct typographic & contrast styling so STEM terms never get overshadowed */
       .term {
-        color: #fde047;
-        font-weight: 600;
+        color: var(--stem-color);
+        background: var(--stem-bg);
+        font-weight: 700;
+        font-style: italic;
+        text-decoration: underline dotted var(--stem-border);
+        text-decoration-thickness: 1.6px;
+        text-underline-offset: 3px;
         cursor: pointer;
-        border-bottom: 1px dotted rgba(253, 224, 71, 0.7);
-        padding: 0 2px;
-        border-radius: 3px;
+        padding: 0 5px;
+        margin: 0 1px;
+        border-radius: 4px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        letter-spacing: 0.2px;
         transition: background 0.15s ease;
       }
       .term:hover {
-        background: rgba(253, 224, 71, 0.22);
+        filter: brightness(1.15);
+        border-color: var(--stem-border);
       }
     </style>
 
@@ -273,6 +318,12 @@
           <button class="pill-btn" id="fontSmallBtn" title="Small text">S</button>
           <button class="pill-btn active" id="fontMedBtn" title="Medium text">M</button>
           <button class="pill-btn" id="fontLargeBtn" title="Large text">L</button>
+          <span class="color-control" title="Choose live transcript text color">
+            <input type="color" class="color-picker" id="captionColorPicker" value="#ffffff" />
+            <button type="button" class="color-dot" data-color="#ffffff" style="background:#ffffff;" title="White"></button>
+            <button type="button" class="color-dot" data-color="#7dd3fc" style="background:#7dd3fc;" title="Sky Cyan"></button>
+            <button type="button" class="color-dot" data-color="#86efac" style="background:#86efac;" title="Mint"></button>
+          </span>
           <input type="range" class="opacity-slider" id="opacitySlider" min="0.35" max="0.98" step="0.05" value="0.92" title="Background opacity" />
           <button class="pill-btn" id="snapBtn" title="Snap Top / Bottom">Top</button>
           <button class="pill-btn" id="resetBtn" title="Reset position">Reset</button>
@@ -522,6 +573,18 @@
         font-size: 11px;
       }
       .del-btn:hover { color: #f87171; }
+      .quiz-score-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(56, 189, 248, 0.28);
+        border-radius: 7px;
+        padding: 6px 9px;
+        margin-bottom: 8px;
+        font-size: 11px;
+        color: #cbd5e1;
+      }
       .quiz-card {
         background: rgba(30, 41, 59, 0.55);
         border: 1px solid rgba(148, 163, 184, 0.2);
@@ -709,6 +772,7 @@
   const statsBtn = shadow.getElementById("statsBtn");
   const downloadTranscriptBtn = shadow.getElementById("downloadTranscriptBtn");
   const downloadSummaryBtn = shadow.getElementById("downloadSummaryBtn");
+  const captionColorPicker = shadow.getElementById("captionColorPicker");
   const opacitySlider = shadow.getElementById("opacitySlider");
   const snapBtn = shadow.getElementById("snapBtn");
   const statusDialog = shadow.getElementById("statusDialog");
@@ -1119,7 +1183,7 @@
   }
 
   function buildCompactTranscriptForSummary(cues, maxChars = 12000) {
-    const maxSegments = 180;
+    const maxSegments = 200;
     const step = cues.length > maxSegments ? cues.length / maxSegments : 1;
     const selected = [];
     let totalChars = 0;
@@ -1284,11 +1348,51 @@ ${compactTranscript}`;
   downloadTranscriptBtn.addEventListener("click", downloadFullTranscript);
   downloadSummaryBtn.addEventListener("click", downloadSummaryFile);
 
+  // Detect if user chose a warm yellow/amber color so STEM terms shift to crisp cyan
+  function isWarmYellowishColor(hex) {
+    if (!hex || !hex.startsWith("#") || hex.length < 7) return false;
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return r > 180 && g > 140 && b < 130;
+  }
+
+  function applyCaptionColor(colorHex) {
+    const chosen = colorHex || "#ffffff";
+    prefs.captionColor = chosen;
+    captionText.style.color = chosen;
+    captionColorPicker.value = chosen;
+
+    if (isWarmYellowishColor(chosen)) {
+      captionBox.style.setProperty("--stem-color", "#38bdf8");
+      captionBox.style.setProperty("--stem-bg", "rgba(56, 189, 248, 0.18)");
+      captionBox.style.setProperty("--stem-border", "rgba(56, 189, 248, 0.85)");
+    } else {
+      captionBox.style.setProperty("--stem-color", "#fde047");
+      captionBox.style.setProperty("--stem-bg", "rgba(253, 224, 71, 0.16)");
+      captionBox.style.setProperty("--stem-border", "rgba(253, 224, 71, 0.78)");
+    }
+  }
+
+  captionColorPicker.addEventListener("input", (e) => {
+    applyCaptionColor(e.target.value);
+    safeStorageSet({ captionColor: e.target.value });
+  });
+
+  shadow.querySelectorAll(".color-dot").forEach((dot) => {
+    dot.addEventListener("click", () => {
+      const c = dot.dataset.color;
+      applyCaptionColor(c);
+      safeStorageSet({ captionColor: c });
+    });
+  });
+
   function applyErgonomics() {
     captionText.style.fontSize = `${uiPrefs.fontSize}px`;
     engText.style.fontSize = `${Math.max(11, uiPrefs.fontSize - 6)}px`;
     captionBox.style.background = `rgba(10, 15, 28, ${uiPrefs.opacity})`;
     opacitySlider.value = uiPrefs.opacity;
+    applyCaptionColor(prefs.captionColor);
 
     shadow.getElementById("fontSmallBtn").classList.toggle("active", uiPrefs.fontSize === 15);
     shadow.getElementById("fontMedBtn").classList.toggle("active", uiPrefs.fontSize === 18);
@@ -1342,7 +1446,7 @@ ${compactTranscript}`;
   tabNotes.addEventListener("click", () => openSidePanel("notes"));
   tabQuiz.addEventListener("click", () => {
     openSidePanel("quiz");
-    if (quizQuestions.length === 0) generateCheckpointQuiz("watched");
+    if (quizQuestions.length === 0) generateCheckpointQuiz("watched", 3);
   });
   tabStats.addEventListener("click", () => openSidePanel("stats"));
 
@@ -1586,7 +1690,8 @@ ${sampleTranscript}`;
     }
   }
 
-  async function generateCheckpointQuiz(mode = "watched") {
+  // Active-Recall Quizzer: supports 3-MCQ ("watched" | "hotspots") and 10-MCQ ("full")
+  async function generateCheckpointQuiz(mode = "watched", count = 3) {
     if (!prefs.apiKey || activeCues.length === 0 || quizLoading) return;
     const video = document.querySelector("video");
     if (video && !video.paused) {
@@ -1595,59 +1700,83 @@ ${sampleTranscript}`;
     }
 
     quizFocusMode = mode;
+    quizTargetCount = count;
     quizLoading = true;
     quizQuestions = [];
     quizAnswers = {};
     renderSideStudio();
 
-    let sourceSlice = [];
-    if (mode === "hotspots" && rewindHotspots.length > 0) {
-      const windows = rewindHotspots.slice(0, 3).map((h) => h.time);
-      sourceSlice = activeCues.filter((c) =>
-        windows.some((w) => c.start >= w - 15 && c.start <= w + 45)
-      );
-    }
+    let transcriptBlock = "";
+    let focusNote = "";
 
-    if (sourceSlice.length < 5) {
-      const currentSec = video && video.currentTime > 15 ? video.currentTime : 99999;
-      const watchedCues = activeCues.filter((c) => c.start <= currentSec).slice(-80);
-      sourceSlice = watchedCues.length >= 5 ? watchedCues : activeCues.slice(0, 80);
-    }
+    if (mode === "full") {
+      // Evenly stride-sample across the ENTIRE lecture while staying within TPM limits
+      transcriptBlock = activeCues
+        .map((c) => `[${Math.floor(c.start)}s] ${c.text}`)
+        .reduce(
+          (acc, line, idx, arr) => {
+            const step = arr.length > 220 ? Math.ceil(arr.length / 220) : 1;
+            if (idx % step === 0 && acc.length + line.length < 13500) {
+              return acc ? `${acc}\n${line}` : line;
+            }
+            return acc;
+          },
+          ""
+        );
+      focusNote =
+        "Cover the ENTIRE lecture chronologically from beginning to end, testing all major concepts, definitions, and applications taught across the whole video.";
+    } else {
+      let sourceSlice = [];
+      if (mode === "hotspots" && rewindHotspots.length > 0) {
+        const windows = rewindHotspots.slice(0, 3).map((h) => h.time);
+        sourceSlice = activeCues.filter((c) =>
+          windows.some((w) => c.start >= w - 15 && c.start <= w + 45)
+        );
+      }
 
-    const transcriptBlock = sourceSlice
-      .slice(0, 80)
-      .map((c) => `[${Math.floor(c.start)}s] ${c.text}`)
-      .join("\n")
-      .slice(0, 7500);
+      if (sourceSlice.length < 5) {
+        const currentSec = video && video.currentTime > 15 ? video.currentTime : 99999;
+        const watchedCues = activeCues.filter((c) => c.start <= currentSec).slice(-80);
+        sourceSlice = watchedCues.length >= 5 ? watchedCues : activeCues.slice(0, 80);
+      }
+
+      transcriptBlock = sourceSlice
+        .slice(0, 80)
+        .map((c) => `[${Math.floor(c.start)}s] ${c.text}`)
+        .join("\n")
+        .slice(0, 7500);
+
+      focusNote =
+        mode === "hotspots"
+          ? "Focus specifically on the tricky concepts where the student rewound the video."
+          : "Focus on the core engineering concepts taught in this watched slice.";
+    }
 
     const targetDesc = LANG_SCRIPTS[prefs.targetLang] || prefs.targetLang;
-    const focusNote =
-      mode === "hotspots"
-        ? "Focus specifically on the tricky concepts where the student rewound the video."
-        : "Focus on the core engineering concepts taught in this watched slice.";
 
-    const prompt = `Generate 3 conceptual engineering MCQs based ONLY on the lecture slice below. ${focusNote}
+    const prompt = `Generate exactly ${count} conceptual engineering MCQs based ONLY on the lecture transcript below. ${focusNote}
 Rules:
 1. Write questions, options, and explanations strictly in native ${targetDesc} Unicode script, keeping technical STEM terms, symbols, and code in English.
-2. Return ONLY a JSON array of 3 objects with exact keys:
+2. Make all ${count} questions distinct and non-repetitive.
+3. Return ONLY a JSON array of ${count} objects with exact keys:
    "question" (string),
    "options" (array of 4 strings),
    "answerIndex" (0-3 integer),
-   "explanation" (1-2 sentences),
+   "explanation" (1 crisp sentence),
    "timestamp" (integer seconds from the transcript where this concept was taught).
 
-Lecture Slice:
+Lecture Transcript:
 ${transcriptBlock}`;
 
     try {
       const raw = await callGeminiSerialized(prompt, {
         temperature: 0.3,
-        maxOutputTokens: 950,
+        maxOutputTokens: count >= 10 ? 3200 : 1000,
         priority: true
       });
       const parsed = JSON.parse(raw || "[]");
       if (Array.isArray(parsed)) {
-        quizQuestions = parsed.slice(0, 3);
+        quizQuestions = parsed.slice(0, count);
       }
     } catch (_) {
       quizQuestions = [];
@@ -1740,6 +1869,9 @@ ${transcriptBlock}`;
     sideHost.style.display = "flex";
     tabContent.textContent = "";
 
+    // =====================================================================
+    // TAB 1: STEM GLOSSARY
+    // =====================================================================
     if (activeDrawer === "glossary") {
       const terms = getExtractedStemTerms();
       const intro = document.createElement("div");
@@ -1774,6 +1906,9 @@ ${transcriptBlock}`;
       return;
     }
 
+    // =====================================================================
+    // TAB 2: BILINGUAL NOTEPAD, TRANSCRIPT & SUMMARY EXPORTS
+    // =====================================================================
     if (activeDrawer === "notes") {
       const btnRow = document.createElement("div");
       btnRow.style.display = "flex";
@@ -1898,24 +2033,46 @@ ${transcriptBlock}`;
       return;
     }
 
+    // =====================================================================
+    // TAB 3: CHECKPOINT & FULL-VIDEO ACTIVE-RECALL QUIZZER (3 or 10 MCQs)
+    // =====================================================================
     if (activeDrawer === "quiz") {
       const topControls = document.createElement("div");
       topControls.style.display = "flex";
-      topControls.style.justifyContent = "space-between";
       topControls.style.alignItems = "center";
       topControls.style.marginBottom = "8px";
       topControls.style.gap = "5px";
+      topControls.style.flexWrap = "wrap";
 
-      const regenBtn = document.createElement("button");
-      regenBtn.className = "action-btn gold";
-      regenBtn.textContent = quizLoading ? "Generating..." : "↻ New 3-MCQ Quiz";
-      regenBtn.disabled = quizLoading || !prefs.apiKey;
-      regenBtn.addEventListener("click", () => generateCheckpointQuiz("watched"));
-      topControls.appendChild(regenBtn);
+      const quickQuizBtn = document.createElement("button");
+      quickQuizBtn.className =
+        quizFocusMode === "watched" && quizTargetCount === 3
+          ? "action-btn gold"
+          : "action-btn";
+      quickQuizBtn.textContent =
+        quizLoading && quizTargetCount === 3 && quizFocusMode === "watched"
+          ? "Generating..."
+          : "⚡ 3-MCQ (Watched)";
+      quickQuizBtn.disabled = quizLoading || !prefs.apiKey || activeCues.length === 0;
+      quickQuizBtn.addEventListener("click", () => generateCheckpointQuiz("watched", 3));
+      topControls.appendChild(quickQuizBtn);
+
+      const fullQuizBtn = document.createElement("button");
+      fullQuizBtn.className =
+        quizFocusMode === "full" && quizTargetCount === 10
+          ? "action-btn gold"
+          : "action-btn green";
+      fullQuizBtn.textContent =
+        quizLoading && quizTargetCount === 10
+          ? "Building 10 Qs..."
+          : "📘 10-MCQ (Full Video)";
+      fullQuizBtn.disabled = quizLoading || !prefs.apiKey || activeCues.length === 0;
+      fullQuizBtn.addEventListener("click", () => generateCheckpointQuiz("full", 10));
+      topControls.appendChild(fullQuizBtn);
 
       const resumeBtn = document.createElement("button");
       resumeBtn.className = "action-btn primary";
-      resumeBtn.textContent = "▶ Resume Video";
+      resumeBtn.textContent = "▶ Resume";
       resumeBtn.addEventListener("click", () => {
         if (pausedByOverlay) {
           pausedByOverlay = false;
@@ -1937,10 +2094,14 @@ ${transcriptBlock}`;
       if (quizLoading) {
         const msg = document.createElement("div");
         msg.style.color = "#38bdf8";
-        msg.textContent =
-          quizFocusMode === "hotspots"
-            ? "Generating targeted MCQs from your rewind weak spots..."
-            : "Generating 3 conceptual questions from what you watched...";
+        if (quizFocusMode === "full") {
+          msg.textContent =
+            "Generating a comprehensive 10-question quiz across the entire video...";
+        } else if (quizFocusMode === "hotspots") {
+          msg.textContent = "Generating targeted MCQs from your rewind weak spots...";
+        } else {
+          msg.textContent = "Generating 3 conceptual questions from what you watched...";
+        }
         tabContent.appendChild(msg);
         return;
       }
@@ -1948,10 +2109,31 @@ ${transcriptBlock}`;
       if (quizQuestions.length === 0) {
         const msg = document.createElement("div");
         msg.style.color = "#94a3b8";
-        msg.textContent = "Click '↻ New 3-MCQ Quiz' to test your comprehension.";
+        msg.textContent =
+          "Choose '⚡ 3-MCQ (Watched)' for a quick checkpoint or '📘 10-MCQ (Full Video)' to test yourself on the entire lecture.";
         tabContent.appendChild(msg);
         return;
       }
+
+      // Live Score & Progress Banner
+      const answeredCount = Object.keys(quizAnswers).length;
+      const correctCount = quizQuestions.filter(
+        (q, i) => quizAnswers[i] === q.answerIndex
+      ).length;
+      const modeTitle =
+        quizFocusMode === "full"
+          ? "Full Video Quiz"
+          : quizFocusMode === "hotspots"
+            ? "Weak-Spot Drill"
+            : "Watched Checkpoint";
+
+      const scoreBar = document.createElement("div");
+      scoreBar.className = "quiz-score-bar";
+      scoreBar.innerHTML = `
+        <span style="font-weight:600; color:#38bdf8;">${modeTitle} (${quizQuestions.length} Qs)</span>
+        <span>Score: <strong style="color:#4ade80;">${correctCount}</strong>/${answeredCount} answered</span>
+      `;
+      tabContent.appendChild(scoreBar);
 
       quizQuestions.forEach((q, qIdx) => {
         const card = document.createElement("div");
@@ -2006,6 +2188,9 @@ ${transcriptBlock}`;
       return;
     }
 
+    // =====================================================================
+    // TAB 4: VISUAL LEARNING & COMPREHENSION ANALYTICS DASHBOARD
+    // =====================================================================
     if (activeDrawer === "stats") {
       const stats = computeLectureAnalytics();
       const topTerms = getExtractedStemTerms()
@@ -2146,7 +2331,7 @@ ${transcriptBlock}`;
       weakQuizBtn.disabled = !prefs.apiKey || activeCues.length === 0;
       weakQuizBtn.addEventListener("click", () => {
         openSidePanel("quiz");
-        generateCheckpointQuiz("hotspots");
+        generateCheckpointQuiz("hotspots", 3);
       });
       actionRow.appendChild(weakQuizBtn);
 
@@ -2172,7 +2357,7 @@ ${transcriptBlock}`;
       closeSidePanel();
     } else {
       openSidePanel("quiz");
-      if (quizQuestions.length === 0) generateCheckpointQuiz("watched");
+      if (quizQuestions.length === 0) generateCheckpointQuiz("watched", 3);
     }
   });
   statsBtn.addEventListener("click", () => {
@@ -2658,6 +2843,9 @@ ${JSON.stringify(indexedInput)}`;
       if (changes.targetLang) {
         prefs.targetLang = changes.targetLang.newValue;
         retranslate = true;
+      }
+      if (changes.captionColor) {
+        applyCaptionColor(changes.captionColor.newValue);
       }
       if (changes.apiKey) {
         prefs.apiKey = changes.apiKey.newValue;

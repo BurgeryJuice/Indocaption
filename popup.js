@@ -1,31 +1,46 @@
 document.addEventListener("DOMContentLoaded", () => {
   const langSelect = document.getElementById("lang");
+  const captionColorInput = document.getElementById("captionColor");
   const apiKeyInput = document.getElementById("apiKey");
   const preserveStem = document.getElementById("preserveStem");
   const enabled = document.getElementById("enabled");
   const status = document.getElementById("status");
 
   chrome.storage.local.get(
-    { targetLang: "kn", apiKey: "", preserveStem: true, enabled: true },
+    {
+      targetLang: "kn",
+      captionColor: "#ffffff",
+      apiKey: "",
+      preserveStem: true,
+      enabled: true
+    },
     (prefs) => {
       langSelect.value = prefs.targetLang;
+      captionColorInput.value = prefs.captionColor || "#ffffff";
       apiKeyInput.value = prefs.apiKey;
       preserveStem.checked = prefs.preserveStem;
       enabled.checked = prefs.enabled;
     }
   );
 
+  document.querySelectorAll(".swatch-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      captionColorInput.value = btn.dataset.color;
+    });
+  });
+
   document.getElementById("saveBtn").addEventListener("click", () => {
     chrome.storage.local.set(
       {
         targetLang: langSelect.value,
+        captionColor: captionColorInput.value,
         apiKey: apiKeyInput.value.trim(),
         preserveStem: preserveStem.checked,
         enabled: enabled.checked
       },
       () => {
         status.style.color = "#4ade80";
-        status.textContent = "Saved! Translating active tab...";
+        status.textContent = "Saved! Updating active tab...";
         setTimeout(() => (status.textContent = ""), 2500);
       }
     );
