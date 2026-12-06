@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "IndoCaption - STEM-Safe Indian Language Subtitles",
+  "version": "2.0",
+  "description": "Automatically extracts timed lecture transcripts, translates into Indian languages while keeping STEM terms in English, and syncs to video playback.",
+  "permissions": ["storage"],
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.youtube.com/*",
+        "*://*.coursera.org/*",
+        "*://*.nptel.ac.in/*",
+        "*://*.swayam.gov.in/*",
+        "*://*.udemy.com/*"
+      ],
+      "js": ["page_hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.youtube.com/*",
+        "*://*.coursera.org/*",
+        "*://*.nptel.ac.in/*",
+        "*://*.swayam.gov.in/*",
+        "*://*.udemy.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
