@@ -1,10 +1,15 @@
-# Python bytecode and virtual environments
+# Python bytecode and caches
 __pycache__/
 *.py[cod]
 *$py.class
+
+# Virtual environments
 .venv/
 venv/
 env/
+
+# Downloaded model files and upstream checkout
+kannada_nlp_backend/indic-translate-mini/
 
 # Local data
 *.db

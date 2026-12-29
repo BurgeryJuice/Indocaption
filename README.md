@@ -64,9 +64,10 @@ Alternatively, select **Code -> Download ZIP** on GitHub and extract the archive
 
 1. Click the **Extensions** icon in the Chrome toolbar and pin **IndoCaption**.
 2. Open the **IndoCaption** popup interface:
-   - Select your preferred **Target Language** (Kannada, Hindi, Tamil, Telugu, Marathi, Bengali, Malayalam, or Gujarati).
+   - Select a **Target Language** from the 22 scheduled languages.
    - Paste your **Gemini API Key** into the designated field.
    - Confirm that **Preserve English STEM Terms** and **Enable Captions** are active, then click **Save / Apply**.
+   - The local ONNX backend supports English-to-Indic translation for Assamese, Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, and Telugu. The extension currently uses the local backend for Kannada; other target languages use Gemini or Chrome's on-device Translator.
 
 ### Step 5: Run on a YouTube Lecture
 
@@ -74,18 +75,22 @@ Alternatively, select **Code -> Download ZIP** on GitHub and extract the archive
 2. Refresh the YouTube page (`F5`) once after loading the extension.
 3. The floating bilingual subtitle overlay will initialize over the video player. Click any highlighted **STEM term** to view a native conceptual explanation, or select **`STEM`**, **`Notes`**, **`Quiz`**, or **`Stats`** in the toolbar to open the docked **Study Studio**.
 
-### Optional: Run the Local Kannada NLP Backend
+### Optional: Run the Local Indic ONNX Backend
 
-The local backend translates into Kannada. Other target languages use the extension's configured fallback providers. From the repository root, run:
+The backend uses the lightweight `sulabhkatiyar/indic-translate-mini` int8 ONNX model on CPU. Model files are downloaded locally and ignored by Git; they are not committed to the repository. From the repository root, run:
 
 ```powershell
 cd kannada_nlp_backend
 py -m venv venv
-.\venv\Scripts\python.exe -m pip install -r requirements.txt
-.\venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
+Set-ExecutionPolicy -ExecutionPolicy Bypass -Scope Process
+$env:PYTHONIOENCODING = "utf-8"
+.\venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+git clone https://huggingface.co/sulabhkatiyar/indic-translate-mini
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-The first server start downloads the `facebook/nllb-200-distilled-600M` model (about 2.5 GB). Check `http://127.0.0.1:8000/health` for server status and `http://127.0.0.1:8000/docs` for the API. Keep the server bound to `127.0.0.1`; the extension falls back to Gemini or Chrome's on-device Translator when the local backend is unavailable.
+The int8 model bundle is about 60 MB, plus the shared tokenizer. The optional `fp32/` model bundle is not used by this backend; remove it only if you want to reclaim its additional disk space. Check `http://127.0.0.1:8000/` for service information, `/health` for status, and `/docs` for the API. Keep the server bound to `127.0.0.1`; the extension falls back to Gemini or Chrome's on-device Translator when the local backend is unavailable.
 
 ---
 

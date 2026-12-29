@@ -1,0 +1,10 @@
+{
+  "include": [
+    "kannada_nlp_backend",
+    "kannada_nlp_backend/indic-translate-mini/code"
+  ],
+  "extraPaths": [
+    "./kannada_nlp_backend",
+    "./kannada_nlp_backend/indic-translate-mini/code"
+  ]
+}
