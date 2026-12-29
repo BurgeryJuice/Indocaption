@@ -1,9 +1,13 @@
 {
   "manifest_version": 3,
   "name": "IndoCaption - STEM-Safe Indian Language Subtitles",
-  "version": "2.0",
+  "version": "2.1",
   "description": "Automatically extracts timed lecture transcripts, translates into Indian languages while keeping STEM terms in English, and syncs to video playback.",
   "permissions": ["storage"],
+  "host_permissions": [
+    "https://generativelanguage.googleapis.com/*",
+    "http://127.0.0.1:8000/*"
+  ],
   "action": {
     "default_popup": "popup.html"
   },

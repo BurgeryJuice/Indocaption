@@ -1,0 +1,22 @@
+# Python bytecode and virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Local data
+*.db
+*.sqlite3
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Editor, OS, and temporary files
+.vscode/
+.DS_Store
+Thumbs.db
+tempCodeRunnerFile.*

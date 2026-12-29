@@ -1,5 +1,7 @@
 document.addEventListener("DOMContentLoaded", () => {
   const langSelect = document.getElementById("lang");
+  const useLocalNlp = document.getElementById("useLocalNlp");
+  const nlpEndpoint = document.getElementById("nlpEndpoint");
   const captionColorInput = document.getElementById("captionColor");
   const apiKeyInput = document.getElementById("apiKey");
   const preserveStem = document.getElementById("preserveStem");
@@ -9,6 +11,8 @@ document.addEventListener("DOMContentLoaded", () => {
   chrome.storage.local.get(
     {
       targetLang: "kn",
+      useLocalNlp: true,
+      nlpEndpoint: "http://127.0.0.1:8000",
       captionColor: "#ffffff",
       apiKey: "",
       preserveStem: true,
@@ -16,6 +20,8 @@ document.addEventListener("DOMContentLoaded", () => {
     },
     (prefs) => {
       langSelect.value = prefs.targetLang;
+      useLocalNlp.checked = prefs.useLocalNlp;
+      nlpEndpoint.value = prefs.nlpEndpoint || "http://127.0.0.1:8000";
       captionColorInput.value = prefs.captionColor || "#ffffff";
       apiKeyInput.value = prefs.apiKey;
       preserveStem.checked = prefs.preserveStem;
@@ -33,6 +39,8 @@ document.addEventListener("DOMContentLoaded", () => {
     chrome.storage.local.set(
       {
         targetLang: langSelect.value,
+        useLocalNlp: useLocalNlp.checked,
+        nlpEndpoint: nlpEndpoint.value.trim() || "http://127.0.0.1:8000",
         captionColor: captionColorInput.value,
         apiKey: apiKeyInput.value.trim(),
         preserveStem: preserveStem.checked,
@@ -46,7 +54,6 @@ document.addEventListener("DOMContentLoaded", () => {
     );
   });
 
-  // Unlock Chrome's unlimited on-device Translator pack on user gesture
   document.getElementById("offlineBtn").addEventListener("click", async () => {
     const lang = langSelect.value;
     if (!("Translator" in self)) {

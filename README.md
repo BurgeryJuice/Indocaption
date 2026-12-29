@@ -45,13 +45,13 @@ Selecting any study module opens a full-height **370px Right-Side Study Studio**
 
 ### Step 1: Clone or Download the Repository
 
-Alternatively, select **Code -> Download ZIP** on GitHub and extract the archive. Verify that `manifest.json`, `content.js`, `page_hook.js`, `popup.html`, and `popup.js` reside in the root directory of the extracted folder.
+Alternatively, select **Code -> Download ZIP** on GitHub and extract the archive. The unpacked extension files are in the `extension/` folder; the Python backend is separate in `kannada_nlp_backend/`.
 
 ### Step 2: Load the Unpacked Extension in Chrome
 
 1. Open Google Chrome (or a Chromium-based browser such as Brave or Microsoft Edge) and navigate to `chrome://extensions/`.
 2. Enable **Developer mode** using the toggle in the upper-right corner.
-3. Click **Load unpacked** in the upper-left corner and select the root `IndoCaption` directory.
+3. Click **Load unpacked** in the upper-left corner and select the `extension/` directory.
 4. Confirm that **IndoCaption** appears in the installed extensions list without errors.
 
 ### Step 3: Obtain a Gemini API Key
@@ -73,6 +73,19 @@ Alternatively, select **Code -> Download ZIP** on GitHub and extract the archive
 1. Open an English-language engineering, mathematics, or computer science lecture on YouTube with English subtitles/CC enabled.
 2. Refresh the YouTube page (`F5`) once after loading the extension.
 3. The floating bilingual subtitle overlay will initialize over the video player. Click any highlighted **STEM term** to view a native conceptual explanation, or select **`STEM`**, **`Notes`**, **`Quiz`**, or **`Stats`** in the toolbar to open the docked **Study Studio**.
+
+### Optional: Run the Local Kannada NLP Backend
+
+The local backend translates into Kannada. Other target languages use the extension's configured fallback providers. From the repository root, run:
+
+```powershell
+cd kannada_nlp_backend
+py -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+.\venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+The first server start downloads the `facebook/nllb-200-distilled-600M` model (about 2.5 GB). Check `http://127.0.0.1:8000/health` for server status and `http://127.0.0.1:8000/docs` for the API. Keep the server bound to `127.0.0.1`; the extension falls back to Gemini or Chrome's on-device Translator when the local backend is unavailable.
 
 ---
 

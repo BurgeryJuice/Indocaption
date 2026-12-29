@@ -10,7 +10,9 @@
     captionColor: "#ffffff",
     apiKey: "",
     preserveStem: true,
-    enabled: true
+    enabled: true,
+    useLocalNlp: true,
+    nlpEndpoint: "http://127.0.0.1:8000"
   };
   let prefsLoaded = false;
   let pendingCues = null;
@@ -23,6 +25,7 @@
   let summaryAbortController = null;
   let transcriptTimeoutId = null;
   let lastRenderedIndex = -1;
+  let activeEngineLabel = "KN NLP"; // "KN NLP" | "Gemini" | "Chrome AI"
 
   // Global Cross-Tab & Priority-Aware Rate Limiter (respects free-tier RPM/TPM/RPD)
   const BASE_GAP_MS = 4500;
@@ -111,7 +114,7 @@
   const FALLBACK_STEM_REGEX = /\b(algorithm|algorithms|array|asymptotic|bandwidth|binary|capacitor|calculus|compiler|complexity|current|derivative|differential|diode|eigenvalue|eigenvalues|eigenvector|electron|entropy|equation|equations|frequency|function|gradient|graph|impedance|inductor|integral|integration|interface|kernel|kinetic|laplace|linear|logarithm|matrix|matrices|momentum|node|nodes|oscillation|parameter|pointer|polynomial|potential|probability|quantum|recursion|resistance|resistor|scalar|semiconductor|theorem|thermodynamics|torque|transistor|variable|vector|vectors|velocity|voltage|wavelength)\b/gi;
 
   // =========================================================================
-  // 1. BOTTOM FLOATING CAPTION BAR (Subtitles, Color & Ergonomics)
+  // 1. BOTTOM FLOATING CAPTION BAR (Subtitles, Engine Toggle & Ergonomics)
   // =========================================================================
   const host = document.createElement("div");
   host.id = "indocaption-host";
@@ -132,7 +135,7 @@
         --stem-color: #fde047;
         --stem-bg: rgba(253, 224, 71, 0.16);
         --stem-border: rgba(253, 224, 71, 0.78);
-        width: min(880px, 95vw);
+        width: min(920px, 95vw);
         min-height: 62px;
         box-sizing: border-box;
         background: rgba(10, 15, 28, 0.92);
@@ -194,6 +197,13 @@
         border-color: #38bdf8;
         color: #fff;
       }
+      .pill-btn.nlp-on {
+        background: rgba(139, 92, 246, 0.24);
+        border-color: rgba(167, 139, 250, 0.7);
+        color: #ddd6fe;
+        font-weight: 600;
+      }
+      .pill-btn.nlp-on:hover:not(:disabled) { background: rgba(139, 92, 246, 0.38); }
       .pill-btn.accent {
         background: rgba(234, 179, 8, 0.18);
         border-color: rgba(253, 224, 71, 0.45);
@@ -282,7 +292,6 @@
         color: #ffffff;
         min-height: 25px;
       }
-      /* Distinct typographic & contrast styling so STEM terms never get overshadowed */
       .term {
         color: var(--stem-color);
         background: var(--stem-bg);
@@ -309,6 +318,7 @@
       <div class="toolbar">
         <span class="drag-handle" id="dragHandle" title="Drag caption box">⠿ IndoCaption</span>
         <div class="controls">
+          <button class="pill-btn nlp-on" id="engineToggleBtn" title="Toggle Local Kannada NLP vs Gemini API">🧠 KN NLP</button>
           <button class="pill-btn" id="glossaryBtn" title="Open STEM Glossary Sidebar">STEM (0)</button>
           <button class="pill-btn" id="notesBtn" title="Open Study Notepad Sidebar">Notes (0)</button>
           <button class="pill-btn accent" id="quizBtn" title="Open Active-Recall Quiz Sidebar">Quiz</button>
@@ -766,6 +776,7 @@
   // Bottom bar elements
   const captionBox = shadow.getElementById("captionBox");
   const dragHandle = shadow.getElementById("dragHandle");
+  const engineToggleBtn = shadow.getElementById("engineToggleBtn");
   const glossaryBtn = shadow.getElementById("glossaryBtn");
   const notesBtn = shadow.getElementById("notesBtn");
   const quizBtn = shadow.getElementById("quizBtn");
@@ -823,6 +834,36 @@
       if (chrome?.runtime?.id) chrome.storage.local.remove(keys);
     } catch (_) {}
   }
+
+  function updateEngineToggleUI() {
+    const isKannadaNlp = prefs.targetLang === "kn" && prefs.useLocalNlp;
+    engineToggleBtn.classList.toggle("nlp-on", isKannadaNlp);
+    if (prefs.targetLang === "kn") {
+      engineToggleBtn.textContent = prefs.useLocalNlp ? "🧠 KN NLP" : "☁ Gemini";
+      engineToggleBtn.title = prefs.useLocalNlp
+        ? `Using Local Kannada NLP (${prefs.nlpEndpoint}). Click to switch to Gemini API.`
+        : "Using Gemini API. Click to switch to Local Kannada NLP.";
+    } else {
+      engineToggleBtn.textContent = "☁ Gemini";
+      engineToggleBtn.title = "Local NLP is tuned for Kannada (kn). Using Gemini API for this language.";
+    }
+  }
+
+  engineToggleBtn.addEventListener("click", () => {
+    if (prefs.targetLang !== "kn") {
+      prefs.targetLang = "kn";
+      prefs.useLocalNlp = true;
+      safeStorageSet({ targetLang: "kn", useLocalNlp: true });
+    } else {
+      prefs.useLocalNlp = !prefs.useLocalNlp;
+      safeStorageSet({ useLocalNlp: prefs.useLocalNlp });
+    }
+    updateEngineToggleUI();
+    if (activeCues.length > 0) {
+      translatedVideoSignature = "";
+      processTranscript(activeCues);
+    }
+  });
 
   function isYouTubeAdPlaying() {
     const player = document.querySelector(".html5-video-player");
@@ -1007,6 +1048,48 @@
     });
   }
 
+  // =========================================================================
+  // LOCAL KANNADA NLP BACKEND (FastAPI + STEM Masker + Indic-Translate-Mini)
+  // =========================================================================
+  async function translateWithLocalKannadaNLP(lines, preserveStem, signal) {
+    const baseUrl = (prefs.nlpEndpoint || "http://127.0.0.1:8000").replace(/\/+$/, "");
+    const indexedInput = {};
+    lines.forEach((line, idx) => {
+      indexedInput[String(idx)] = line;
+    });
+
+    const res = await fetch(`${baseUrl}/translate_batch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({
+        lines: indexedInput,
+        preserve_stem: Boolean(preserveStem),
+        source_lang: "en",
+        target_lang: "kn"
+      })
+    });
+
+    if (!res.ok) {
+      throw new Error(`LOCAL_NLP_HTTP_${res.status}`);
+    }
+
+    const parsed = await res.json();
+    const mapObj =
+      parsed && typeof parsed.translations === "object" ? parsed.translations : parsed;
+
+    if (mapObj && typeof mapObj === "object") {
+      const mapped = lines.map((_, idx) => {
+        const val = Array.isArray(mapObj) ? mapObj[idx] : mapObj[String(idx)];
+        return typeof val === "string" && val.trim() ? val : null;
+      });
+      if (mapped.filter(Boolean).length >= Math.ceil(lines.length * 0.5)) {
+        return mapped.map((val, idx) => val || lines[idx]);
+      }
+    }
+    throw new Error("LOCAL_NLP_INVALID_RESPONSE");
+  }
+
   function formatTimestamp(sec) {
     const m = Math.floor(sec / 60);
     const s = Math.floor(sec % 60);
@@ -1034,7 +1117,6 @@
     downloadSummaryBtn.disabled = !hasTranscript || summaryLoading;
   }
 
-  // Parse local .SRT or .VTT subtitle file as fallback
   function parseSubtitleFile(rawText) {
     const cleaned = rawText.replace(/\r/g, "").replace(/^WEBVTT[^\n]*\n+/, "");
     const blocks = cleaned.split(/\n{2,}/);
@@ -1095,9 +1177,6 @@
     srtFileInput.value = "";
   });
 
-  // =========================================================================
-  // DOWNLOAD ENTIRE TRANSCRIPT FILE (.md — 0 API CALLS)
-  // =========================================================================
   function downloadFullTranscript() {
     if (activeCues.length === 0) {
       downloadTranscriptBtn.textContent = "No Transcript";
@@ -1115,6 +1194,7 @@
       `# ${title} — Full Transcript`,
       `**Source URL:** ${window.location.href}`,
       `**Target Language:** ${langLabel}`,
+      `**Translation Engine:** ${activeEngineLabel}`,
       `**Lines Translated:** ${translatedCount}/${activeCues.length}`,
       `**Exported:** ${new Date().toLocaleString()}`,
       "",
@@ -1145,9 +1225,6 @@
     }, 2200);
   }
 
-  // =========================================================================
-  // DOWNLOAD AI TRANSCRIPT SUMMARY IN DESIRED LANGUAGE (.md)
-  // =========================================================================
   function getSummaryDiskKey(videoId, targetLang, preserveStem) {
     return `ic_summary_${videoId}_${targetLang}_${preserveStem ? 1 : 0}`;
   }
@@ -1348,7 +1425,6 @@ ${compactTranscript}`;
   downloadTranscriptBtn.addEventListener("click", downloadFullTranscript);
   downloadSummaryBtn.addEventListener("click", downloadSummaryFile);
 
-  // Detect if user chose a warm yellow/amber color so STEM terms shift to crisp cyan
   function isWarmYellowishColor(hex) {
     if (!hex || !hex.startsWith("#") || hex.length < 7) return false;
     const r = parseInt(hex.slice(1, 3), 16);
@@ -1393,6 +1469,7 @@ ${compactTranscript}`;
     captionBox.style.background = `rgba(10, 15, 28, ${uiPrefs.opacity})`;
     opacitySlider.value = uiPrefs.opacity;
     applyCaptionColor(prefs.captionColor);
+    updateEngineToggleUI();
 
     shadow.getElementById("fontSmallBtn").classList.toggle("active", uiPrefs.fontSize === 15);
     shadow.getElementById("fontMedBtn").classList.toggle("active", uiPrefs.fontSize === 18);
@@ -1459,7 +1536,6 @@ ${compactTranscript}`;
     }
   });
 
-  // Phase 2: Click-a-Term Micro-Explainer (priority lane + cached)
   async function explainStemTerm(term, contextSentence) {
     const video = document.querySelector("video");
     if (video && !video.paused) {
@@ -1528,7 +1604,6 @@ Rules:
     }
   }
 
-  // Phase 3: Persistent Notes Helpers
   function getNotesKey(videoId) {
     return `ic_notes_${videoId}`;
   }
@@ -1579,6 +1654,7 @@ Rules:
       `# ${title} — IndoCaption Study Notes`,
       `Source: ${window.location.href}`,
       `Language: ${LANG_LABELS[prefs.targetLang] || prefs.targetLang.toUpperCase()}`,
+      `Engine: ${activeEngineLabel}`,
       "",
       "---",
       ""
@@ -1615,6 +1691,7 @@ Rules:
       `**Lecture:** ${title}`,
       `**Video URL:** ${window.location.href}`,
       `**Target Language:** ${LANG_LABELS[prefs.targetLang] || prefs.targetLang.toUpperCase()} (STEM Terms Preserved in English)`,
+      `**Translation Engine:** ${activeEngineLabel}`,
       "",
       "## 1. Comprehension & Vocabulary Metrics",
       `- **Lecture Progress:** ${stats.progressPct}% (${stats.translatedCount}/${stats.totalCues} cues translated)`,
@@ -1690,7 +1767,6 @@ ${sampleTranscript}`;
     }
   }
 
-  // Active-Recall Quizzer: supports 3-MCQ ("watched" | "hotspots") and 10-MCQ ("full")
   async function generateCheckpointQuiz(mode = "watched", count = 3) {
     if (!prefs.apiKey || activeCues.length === 0 || quizLoading) return;
     const video = document.querySelector("video");
@@ -1710,7 +1786,6 @@ ${sampleTranscript}`;
     let focusNote = "";
 
     if (mode === "full") {
-      // Evenly stride-sample across the ENTIRE lecture while staying within TPM limits
       transcriptBlock = activeCues
         .map((c) => `[${Math.floor(c.start)}s] ${c.text}`)
         .reduce(
@@ -1869,9 +1944,7 @@ ${transcriptBlock}`;
     sideHost.style.display = "flex";
     tabContent.textContent = "";
 
-    // =====================================================================
     // TAB 1: STEM GLOSSARY
-    // =====================================================================
     if (activeDrawer === "glossary") {
       const terms = getExtractedStemTerms();
       const intro = document.createElement("div");
@@ -1906,9 +1979,7 @@ ${transcriptBlock}`;
       return;
     }
 
-    // =====================================================================
     // TAB 2: BILINGUAL NOTEPAD, TRANSCRIPT & SUMMARY EXPORTS
-    // =====================================================================
     if (activeDrawer === "notes") {
       const btnRow = document.createElement("div");
       btnRow.style.display = "flex";
@@ -2033,9 +2104,7 @@ ${transcriptBlock}`;
       return;
     }
 
-    // =====================================================================
     // TAB 3: CHECKPOINT & FULL-VIDEO ACTIVE-RECALL QUIZZER (3 or 10 MCQs)
-    // =====================================================================
     if (activeDrawer === "quiz") {
       const topControls = document.createElement("div");
       topControls.style.display = "flex";
@@ -2115,7 +2184,6 @@ ${transcriptBlock}`;
         return;
       }
 
-      // Live Score & Progress Banner
       const answeredCount = Object.keys(quizAnswers).length;
       const correctCount = quizQuestions.filter(
         (q, i) => quizAnswers[i] === q.answerIndex
@@ -2188,9 +2256,7 @@ ${transcriptBlock}`;
       return;
     }
 
-    // =====================================================================
     // TAB 4: VISUAL LEARNING & COMPREHENSION ANALYTICS DASHBOARD
-    // =====================================================================
     if (activeDrawer === "stats") {
       const stats = computeLectureAnalytics();
       const topTerms = getExtractedStemTerms()
@@ -2210,7 +2276,7 @@ ${transcriptBlock}`;
         </div>
         <div class="kpi-card">
           <div class="kpi-val" style="color:#4ade80;">${stats.translatedCount}/${stats.totalCues}</div>
-          <div class="kpi-lbl">Cues Ready</div>
+          <div class="kpi-lbl">${activeEngineLabel}</div>
         </div>
       `;
       tabContent.appendChild(kpiGrid);
@@ -2239,7 +2305,7 @@ ${transcriptBlock}`;
           <div>
             <div class="legend-item"><span class="dot" style="background:#0284c7;"></span>Native Script Intuition (${stats.nativePct}%)</div>
             <div class="legend-item"><span class="dot" style="background:#fde047;"></span>Preserved STEM Jargon (${stats.stemPct}%)</div>
-            <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Balances native comprehension with English exam vocabulary.</div>
+            <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Engine: ${activeEngineLabel}</div>
           </div>
         </div>
       `;
@@ -2398,7 +2464,6 @@ ${transcriptBlock}`;
     }, 12000);
   }
 
-  // Viewport-clamped draggable positioning via toolbar handle
   let isDragging = false, offsetX = 0, offsetY = 0;
   dragHandle.addEventListener("mousedown", (e) => {
     isDragging = true;
@@ -2448,20 +2513,20 @@ ${transcriptBlock}`;
     }
   }
 
-  function getDiskCacheKey(videoId, targetLang, preserveStem) {
-    return `ic_cache_${videoId}_${targetLang}_${preserveStem ? 1 : 0}`;
+  function getDiskCacheKey(videoId, targetLang, preserveStem, engineTag) {
+    return `ic_cache_${videoId}_${targetLang}_${preserveStem ? 1 : 0}_${engineTag}`;
   }
 
-  async function loadVideoCacheFromDisk(videoId, targetLang, preserveStem) {
+  async function loadVideoCacheFromDisk(videoId, targetLang, preserveStem, engineTag) {
     if (!videoId) return null;
-    const key = getDiskCacheKey(videoId, targetLang, preserveStem);
+    const key = getDiskCacheKey(videoId, targetLang, preserveStem, engineTag);
     const res = await safeStorageGet(key);
     return res[key] || null;
   }
 
-  async function saveVideoCacheToDisk(videoId, targetLang, preserveStem, cues) {
+  async function saveVideoCacheToDisk(videoId, targetLang, preserveStem, engineTag, cues) {
     if (!videoId) return;
-    const key = getDiskCacheKey(videoId, targetLang, preserveStem);
+    const key = getDiskCacheKey(videoId, targetLang, preserveStem, engineTag);
     const mapObj = {};
     for (const c of cues) {
       if (c.translated) mapObj[c.text] = c.translated;
@@ -2569,23 +2634,27 @@ ${JSON.stringify(indexedInput)}`;
     const { signal } = controller;
     const jobId = ++translationJobId;
 
-    const { targetLang, preserveStem, apiKey } = prefs;
+    const { targetLang, preserveStem, apiKey, useLocalNlp } = prefs;
+    const preferKannadaNlp = targetLang === "kn" && Boolean(useLocalNlp);
+    const engineTag = preferKannadaNlp ? "kn_nlp" : "gemini";
+    let localNlpAvailable = preferKannadaNlp;
 
     const diskMap = await loadVideoCacheFromDisk(
       currentVideoId,
       targetLang,
-      preserveStem
+      preserveStem,
+      engineTag
     );
     if (signal.aborted || jobId !== translationJobId) return;
 
     if (diskMap) {
       for (const [eng, trans] of Object.entries(diskMap)) {
-        translationCache.set(`${targetLang}:${preserveStem}:${eng}`, trans);
+        translationCache.set(`${engineTag}:${targetLang}:${preserveStem}:${eng}`, trans);
       }
     }
 
     activeCues = cues.map((c) => {
-      const cacheKey = `${targetLang}:${preserveStem}:${c.text}`;
+      const cacheKey = `${engineTag}:${targetLang}:${preserveStem}:${c.text}`;
       return {
         ...c,
         cacheKey,
@@ -2598,7 +2667,7 @@ ${JSON.stringify(indexedInput)}`;
     updateGlossaryBadge();
     syncToVideoTime();
 
-    const BATCH_SIZE = apiKey ? 35 : 8;
+    const BATCH_SIZE = preferKannadaNlp ? 25 : apiKey ? 35 : 8;
     const batches = [];
     for (let i = 0; i < activeCues.length; i += BATCH_SIZE) {
       const slice = activeCues.slice(i, i + BATCH_SIZE).filter((c) => !c.translated);
@@ -2606,6 +2675,7 @@ ${JSON.stringify(indexedInput)}`;
     }
 
     if (batches.length === 0) {
+      activeEngineLabel = preferKannadaNlp ? "KN NLP" : "Gemini";
       hideStatus();
       return;
     }
@@ -2616,9 +2686,11 @@ ${JSON.stringify(indexedInput)}`;
     while (batches.length > 0) {
       if (signal.aborted || jobId !== translationJobId) return;
 
-      while (highPriorityPendingCount > 0) {
-        if (signal.aborted || jobId !== translationJobId) return;
-        await sleep(300);
+      if (!localNlpAvailable) {
+        while (highPriorityPendingCount > 0) {
+          if (signal.aborted || jobId !== translationJobId) return;
+          await sleep(300);
+        }
       }
 
       const video = document.querySelector("video");
@@ -2633,10 +2705,36 @@ ${JSON.stringify(indexedInput)}`;
       let translatedLines = null;
       let lastErrMsg = "";
 
-      if (apiKey) {
+      // 1. Primary Engine for Kannada: Local Custom Kannada NLP (FastAPI)
+      if (localNlpAvailable) {
         if (completedBatches === 0) {
           showStatus(
-            `Translating lecture (${completedBatches + 1}/${totalBatches})...`,
+            `Kannada NLP translating (${completedBatches + 1}/${totalBatches})...`,
+            Math.round(((completedBatches + 1) / totalBatches) * 100)
+          );
+        }
+        try {
+          translatedLines = await translateWithLocalKannadaNLP(
+            rawLines,
+            preserveStem,
+            signal
+          );
+          activeEngineLabel = "KN NLP";
+        } catch (err) {
+          if (err.name === "AbortError" || signal.aborted) return;
+          localNlpAvailable = false; // Server unreachable; seamlessly fall back to Gemini/Chrome AI
+          lastErrMsg = "Local Kannada NLP server offline (start uvicorn on :8000).";
+          translatedLines = null;
+        }
+      }
+
+      if (signal.aborted || jobId !== translationJobId) return;
+
+      // 2. Fallback / Non-Kannada Engine: Gemini API
+      if (!translatedLines && apiKey) {
+        if (completedBatches === 0) {
+          showStatus(
+            `Translating lecture via Gemini (${completedBatches + 1}/${totalBatches})...`,
             Math.round(((completedBatches + 1) / totalBatches) * 100)
           );
         }
@@ -2652,6 +2750,7 @@ ${JSON.stringify(indexedInput)}`;
               }
             }
           );
+          activeEngineLabel = "Gemini";
         } catch (err) {
           if (err.name === "AbortError" || signal.aborted) return;
           lastErrMsg = err.message || "";
@@ -2661,12 +2760,14 @@ ${JSON.stringify(indexedInput)}`;
 
       if (signal.aborted || jobId !== translationJobId) return;
 
+      // 3. Offline Fallback: Chrome Built-in Translator
       if (!translatedLines) {
         translatedLines = await translateWithChromeAI(
           rawLines,
           targetLang,
           preserveStem
         );
+        if (translatedLines) activeEngineLabel = "Chrome AI";
       }
 
       if (signal.aborted || jobId !== translationJobId) return;
@@ -2674,7 +2775,7 @@ ${JSON.stringify(indexedInput)}`;
       if (!translatedLines) {
         if (lastErrMsg === "DAILY_QUOTA_EXCEEDED") {
           showStatus(
-            "Daily Gemini API quota reached (resets midnight PT). Full English transcript still downloadable.",
+            "Daily Gemini API quota reached. Start Local Kannada NLP server on :8000 for unlimited translation.",
             100
           );
           return;
@@ -2682,9 +2783,11 @@ ${JSON.stringify(indexedInput)}`;
         const isAuthError = /API key|PERMISSION_DENIED|403|400/i.test(lastErrMsg);
         if (isAuthError || !apiKey) {
           showStatus(
-            lastErrMsg
-              ? `Key Error: ${lastErrMsg}`
-              : "Paste your Gemini API key in the popup and click Apply.",
+            preferKannadaNlp
+              ? "Start Local Kannada NLP server (uvicorn main:app --port 8000) or add Gemini API key."
+              : lastErrMsg
+                ? `Key Error: ${lastErrMsg}`
+                : "Paste your Gemini API key in the popup and click Apply.",
             100
           );
           return;
@@ -2706,7 +2809,13 @@ ${JSON.stringify(indexedInput)}`;
       lastRenderedIndex = -1;
       updateGlossaryBadge();
       syncToVideoTime();
-      saveVideoCacheToDisk(currentVideoId, targetLang, preserveStem, activeCues);
+      saveVideoCacheToDisk(
+        currentVideoId,
+        targetLang,
+        preserveStem,
+        localNlpAvailable ? "kn_nlp" : "gemini",
+        activeCues
+      );
 
       if (completedBatches === 1) {
         setTimeout(() => {
@@ -2844,6 +2953,14 @@ ${JSON.stringify(indexedInput)}`;
         prefs.targetLang = changes.targetLang.newValue;
         retranslate = true;
       }
+      if (changes.useLocalNlp) {
+        prefs.useLocalNlp = changes.useLocalNlp.newValue;
+        retranslate = true;
+      }
+      if (changes.nlpEndpoint) {
+        prefs.nlpEndpoint = changes.nlpEndpoint.newValue;
+        retranslate = true;
+      }
       if (changes.captionColor) {
         applyCaptionColor(changes.captionColor.newValue);
       }
@@ -2860,6 +2977,7 @@ ${JSON.stringify(indexedInput)}`;
         captionBox.style.display = prefs.enabled ? "flex" : "none";
         if (!prefs.enabled) sideHost.style.display = "none";
       }
+      updateEngineToggleUI();
       if (retranslate && activeCues.length > 0) {
         translatedVideoSignature = "";
         processTranscript(activeCues);

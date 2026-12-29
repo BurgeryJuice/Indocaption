@@ -13,7 +13,7 @@
     }
     h3 { margin: 0 0 10px; font-size: 16px; color: #38bdf8; }
     label { display: block; font-size: 12px; margin-bottom: 5px; color: #cbd5e1; }
-    select, input[type="password"], button {
+    select, input[type="password"], input[type="text"], button {
       width: 100%;
       box-sizing: border-box;
       padding: 8px;
@@ -49,10 +49,7 @@
       cursor: pointer;
       flex-shrink: 0;
     }
-    .swatch-btn:hover {
-      transform: scale(1.1);
-      border-color: #38bdf8;
-    }
+    .swatch-btn:hover { transform: scale(1.1); border-color: #38bdf8; }
     .toggle-row {
       display: flex;
       align-items: center;
@@ -106,6 +103,14 @@
     <option value="ur">Urdu (اردو)</option>
   </select>
 
+  <div class="toggle-row">
+    <input type="checkbox" id="useLocalNlp" checked />
+    <label for="useLocalNlp" style="margin:0;">Use Local Kannada NLP Server</label>
+  </div>
+
+  <label for="nlpEndpoint">Local NLP Server URL</label>
+  <input type="text" id="nlpEndpoint" value="http://127.0.0.1:8000" />
+
   <label for="captionColor">Live Transcript Color</label>
   <div class="color-row">
     <input type="color" id="captionColor" value="#ffffff" title="Pick custom transcript color" />
@@ -116,7 +121,7 @@
     <button type="button" class="swatch-btn" data-color="#f9a8d4" style="background:#f9a8d4;" title="Soft Pink"></button>
   </div>
 
-  <label for="apiKey">Gemini API Key (Free at aistudio.google.com)</label>
+  <label for="apiKey">Gemini API Key (Fallback + Quizzes/Summaries)</label>
   <input type="password" id="apiKey" placeholder="AIzaSy..." />
 
   <div class="toggle-row">
