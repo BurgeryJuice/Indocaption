@@ -2,18 +2,73 @@ document.addEventListener("DOMContentLoaded", () => {
   const langSelect = document.getElementById("lang");
   const useLocalNlp = document.getElementById("useLocalNlp");
   const nlpEndpoint = document.getElementById("nlpEndpoint");
+  const endpointField = document.getElementById("endpointField");
   const captionColorInput = document.getElementById("captionColor");
+  const colorHexLabel = document.getElementById("colorHexLabel");
   const apiKeyInput = document.getElementById("apiKey");
   const preserveStem = document.getElementById("preserveStem");
   const enabled = document.getElementById("enabled");
   const status = document.getElementById("status");
+  const swatchBtns = document.querySelectorAll(".swatch-btn");
+
+  const LEGACY_DARK_COLOR_MAP = {
+    "#ffffff": "#193448",
+    "#171717": "#193448",
+    "#7dd3fc": "#286784",
+    "#86efac": "#2e6b56",
+    "#fde047": "#92552b",
+    "#f9a8d4": "#70518a"
+  };
+
+  function normalizeColorForLightTheme(hex) {
+    const clean = (hex || "#193448").toLowerCase();
+    if (LEGACY_DARK_COLOR_MAP[clean]) return LEGACY_DARK_COLOR_MAP[clean];
+    if (/^#[0-9a-f]{6}$/.test(clean)) {
+      const r = parseInt(clean.slice(1, 3), 16) / 255;
+      const g = parseInt(clean.slice(3, 5), 16) / 255;
+      const b = parseInt(clean.slice(5, 7), 16) / 255;
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (lum > 0.65) return "#193448";
+    }
+    return clean;
+  }
+
+  function syncColorUI(hex) {
+    const normalized = (hex || "#193448").toLowerCase();
+    captionColorInput.value = normalized;
+    colorHexLabel.textContent = normalized.toUpperCase();
+    swatchBtns.forEach((btn) => {
+      btn.classList.toggle("selected", btn.dataset.color.toLowerCase() === normalized);
+    });
+  }
+
+  function syncEndpointState() {
+    const isActive = useLocalNlp.checked;
+    nlpEndpoint.disabled = !isActive;
+    endpointField.style.opacity = isActive ? "1" : "0.6";
+  }
+
+  function setStatus(message, tone = "success", clearAfterMs = 0) {
+    const colors = {
+      success: "#2e6b56",
+      error: "#a4474a",
+      info: "#347596"
+    };
+    status.style.color = colors[tone] || colors.success;
+    status.textContent = message;
+    if (clearAfterMs > 0) {
+      setTimeout(() => {
+        if (status.textContent === message) status.textContent = "";
+      }, clearAfterMs);
+    }
+  }
 
   chrome.storage.local.get(
     {
       targetLang: "kn",
       useLocalNlp: true,
       nlpEndpoint: "http://127.0.0.1:8000",
-      captionColor: "#ffffff",
+      captionColor: "#193448",
       apiKey: "",
       preserveStem: true,
       enabled: true
@@ -22,16 +77,23 @@ document.addEventListener("DOMContentLoaded", () => {
       langSelect.value = prefs.targetLang;
       useLocalNlp.checked = prefs.useLocalNlp;
       nlpEndpoint.value = prefs.nlpEndpoint || "http://127.0.0.1:8000";
-      captionColorInput.value = prefs.captionColor || "#ffffff";
+      syncColorUI(normalizeColorForLightTheme(prefs.captionColor));
       apiKeyInput.value = prefs.apiKey;
       preserveStem.checked = prefs.preserveStem;
       enabled.checked = prefs.enabled;
+      syncEndpointState();
     }
   );
 
-  document.querySelectorAll(".swatch-btn").forEach((btn) => {
+  useLocalNlp.addEventListener("change", syncEndpointState);
+
+  captionColorInput.addEventListener("input", () => {
+    syncColorUI(captionColorInput.value);
+  });
+
+  swatchBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      captionColorInput.value = btn.dataset.color;
+      syncColorUI(btn.dataset.color);
     });
   });
 
@@ -47,9 +109,7 @@ document.addEventListener("DOMContentLoaded", () => {
         enabled: enabled.checked
       },
       () => {
-        status.style.color = "#4ade80";
-        status.textContent = "Saved! Updating active tab...";
-        setTimeout(() => (status.textContent = ""), 2500);
+        setStatus("Saved. Active tab updated.", "success", 2400);
       }
     );
   });
@@ -57,8 +117,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("offlineBtn").addEventListener("click", async () => {
     const lang = langSelect.value;
     if (!("Translator" in self)) {
-      status.style.color = "#f87171";
-      status.textContent = "Offline AI not supported in this browser.";
+      setStatus("Offline AI is not supported in this browser.", "error");
       return;
     }
     try {
@@ -67,26 +126,22 @@ document.addEventListener("DOMContentLoaded", () => {
         targetLanguage: lang
       });
       if (avail === "unavailable") {
-        status.style.color = "#f87171";
-        status.textContent = "Offline pack unavailable for this language.";
+        setStatus("Offline pack unavailable for this language.", "error");
         return;
       }
-      status.style.color = "#38bdf8";
-      status.textContent = "Starting offline pack download...";
+      setStatus("Starting offline pack download...", "info");
       await self.Translator.create({
         sourceLanguage: "en",
         targetLanguage: lang,
         monitor(m) {
           m.addEventListener("downloadprogress", (e) => {
-            status.textContent = `Downloading pack: ${Math.round(e.loaded * 100)}%`;
+            setStatus(`Downloading pack: ${Math.round(e.loaded * 100)}%`, "info");
           });
         }
       });
-      status.style.color = "#4ade80";
-      status.textContent = "Offline AI pack ready (24/7 unlimited)!";
-    } catch (err) {
-      status.style.color = "#f87171";
-      status.textContent = "Download failed. Check Chrome version.";
+      setStatus("Offline language pack ready.", "success");
+    } catch (_) {
+      setStatus("Download failed. Check Chrome version.", "error");
     }
   });
 });

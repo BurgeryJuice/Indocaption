@@ -9,7 +9,13 @@
   function getVideoId() {
     try {
       const url = new URL(window.location.href);
-      return url.searchParams.get("v") || window.location.pathname;
+      const vParam = url.searchParams.get("v");
+      if (vParam) return vParam;
+
+      const ytPathMatch = url.pathname.match(/^\/(?:shorts|live|embed)\/([a-zA-Z0-9_-]{11})/);
+      if (ytPathMatch) return ytPathMatch[1];
+
+      return window.location.pathname;
     } catch (_) {
       return window.location.pathname;
     }
@@ -235,6 +241,7 @@
       deliveredVideoId = "";
       playerTriggerAttemptedFor = "";
       innertubeAttemptedFor = "";
+      inFlightUrls.clear();
       videoStartTimeMs = Date.now();
       window.postMessage(
         { source: "INDOCAPTION_HOOK", type: "VIDEO_CHANGED", videoId: vid },
@@ -294,6 +301,7 @@
       deliveredVideoId = "";
       playerTriggerAttemptedFor = "";
       innertubeAttemptedFor = "";
+      inFlightUrls.clear();
       videoStartTimeMs = Date.now();
       scanPagePlayer();
     }

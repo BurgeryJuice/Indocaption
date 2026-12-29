@@ -2,141 +2,468 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <title>IndoCaption</title>
   <style>
-    body {
-      width: 280px;
-      font-family: system-ui, -apple-system, sans-serif;
-      padding: 14px;
-      background: #0f172a;
-      color: #f8fafc;
-      margin: 0;
+    :root {
+      --bg-page: #edf4f9;
+      --bg-subtle: #f5f9fc;
+      --bg-muted: #e2edf5;
+      --ink-primary: #193448;
+      --ink-secondary: #40596c;
+      --ink-muted: #566f82;
+      --border-subtle: #d6e3ec;
+      --border-default: #bfd1df;
+      --focus-ring: rgba(52, 117, 150, 0.18);
+      --focus-border: #347596;
+      --accent: #347596;
+      --accent-hover: #286784;
+      --success: #2e6b56;
+      --danger: #a4474a;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     }
-    h3 { margin: 0 0 10px; font-size: 16px; color: #38bdf8; }
-    label { display: block; font-size: 12px; margin-bottom: 5px; color: #cbd5e1; }
-    select, input[type="password"], input[type="text"], button {
-      width: 100%;
+
+    *, *::before, *::after {
       box-sizing: border-box;
-      padding: 8px;
-      border-radius: 6px;
-      border: 1px solid #334155;
-      background: #1e293b;
-      color: #fff;
-      font-size: 13px;
-      margin-bottom: 10px;
     }
-    .color-row {
+
+    body {
+      width: 304px;
+      margin: 0;
+      padding: 0;
+      background: var(--bg-page);
+      color: var(--ink-primary);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .header {
       display: flex;
       align-items: center;
-      gap: 7px;
-      margin-bottom: 10px;
+      justify-content: space-between;
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--bg-page);
     }
-    input[type="color"] {
-      width: 38px;
-      height: 28px;
-      padding: 2px;
-      border-radius: 6px;
-      border: 1px solid #334155;
-      background: #1e293b;
-      cursor: pointer;
-    }
-    .swatch-btn {
-      width: 22px;
-      height: 22px;
-      padding: 0;
-      margin: 0;
-      border-radius: 50%;
-      border: 2px solid rgba(255, 255, 255, 0.25);
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-    .swatch-btn:hover { transform: scale(1.1); border-color: #38bdf8; }
-    .toggle-row {
+
+    .brand {
       display: flex;
       align-items: center;
       gap: 8px;
-      font-size: 12px;
+    }
+
+    .brand-mark {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      background: var(--ink-primary);
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+    }
+
+    .version-tag {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      background: var(--bg-muted);
+      border: 1px solid var(--border-subtle);
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .section {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .section:last-of-type {
+      border-bottom: none;
+    }
+
+    .section-eyebrow {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      margin-bottom: 9px;
+    }
+
+    .field {
       margin-bottom: 10px;
     }
-    button#saveBtn {
-      background: #0284c7;
-      border: none;
-      font-weight: 600;
-      cursor: pointer;
+
+    .field:last-child {
+      margin-bottom: 0;
     }
-    button#saveBtn:hover { background: #0369a1; }
-    .secondary-btn {
-      background: #334155;
-      font-weight: 500;
+
+    .field label {
+      display: block;
       font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      margin-bottom: 4px;
+    }
+
+    .field-hint {
+      font-size: 11px;
+      color: var(--ink-muted);
+      font-weight: 400;
+    }
+
+    select,
+    input[type="password"],
+    input[type="text"] {
+      width: 100%;
+      height: 32px;
+      padding: 0 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border-default);
+      background: var(--bg-page);
+      color: var(--ink-primary);
+      font-family: var(--sans);
+      font-size: 12.5px;
+      outline: none;
+      transition: border-color 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
+    }
+
+    select {
+      padding-right: 28px;
+      appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%2340596c' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 9px center;
       cursor: pointer;
     }
-    .secondary-btn:hover { background: #475569; }
-    #status { font-size: 11px; color: #4ade80; text-align: center; min-height: 15px; }
+
+    input[type="text"].mono-input {
+      font-family: var(--mono);
+      font-size: 11.5px;
+    }
+
+    select:focus,
+    input[type="password"]:focus,
+    input[type="text"]:focus {
+      border-color: var(--focus-border);
+      box-shadow: 0 0 0 2.5px var(--focus-ring);
+    }
+
+    input:disabled {
+      background: var(--bg-subtle);
+      color: var(--ink-muted);
+      cursor: not-allowed;
+    }
+
+    .color-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      background: var(--bg-subtle);
+    }
+
+    .color-picker-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    input[type="color"] {
+      width: 24px;
+      height: 22px;
+      padding: 0;
+      border: 1px solid var(--border-default);
+      border-radius: 4px;
+      background: var(--bg-subtle);
+      cursor: pointer;
+    }
+
+    input[type="color"]::-webkit-color-swatch-wrapper {
+      padding: 2px;
+    }
+
+    input[type="color"]::-webkit-color-swatch {
+      border: none;
+      border-radius: 2px;
+    }
+
+    .color-hex {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-secondary);
+      text-transform: uppercase;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .swatches {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .swatch-btn {
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      margin: 0;
+      border-radius: 50%;
+      border: 1px solid rgba(0, 0, 0, 0.14);
+      cursor: pointer;
+      transition: transform 0.1s ease, box-shadow 0.1s ease;
+    }
+
+    .swatch-btn:hover {
+      transform: scale(1.08);
+    }
+
+    .swatch-btn.selected {
+      box-shadow: 0 0 0 2px var(--bg-page), 0 0 0 3.5px var(--ink-primary);
+    }
+
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 4px 0;
+    }
+
+    .switch-row label {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--ink-primary);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .switch {
+      position: relative;
+      display: inline-flex;
+      width: 32px;
+      height: 18px;
+      flex-shrink: 0;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+      position: absolute;
+    }
+
+    .switch-track {
+      position: absolute;
+      inset: 0;
+      background: #cbd9e4;
+      border-radius: 9999px;
+      transition: background 0.15s ease;
+      cursor: pointer;
+    }
+
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      background: var(--bg-page);
+      border-radius: 50%;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+      transition: transform 0.15s ease;
+    }
+
+    .switch input:checked + .switch-track {
+      background: var(--ink-primary);
+    }
+
+    .switch input:checked + .switch-track::after {
+      transform: translateX(14px);
+    }
+
+    .switch input:focus-visible + .switch-track {
+      box-shadow: 0 0 0 2.5px var(--focus-ring);
+    }
+
+    .footer {
+      padding: 12px 16px 14px;
+      background: var(--bg-subtle);
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .btn-primary,
+    .btn-secondary {
+      width: 100%;
+      height: 33px;
+      border-radius: 6px;
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+      border: 1px solid var(--accent);
+      margin-bottom: 7px;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-secondary {
+      background: var(--bg-page);
+      color: var(--ink-primary);
+      border: 1px solid var(--border-default);
+    }
+
+    .btn-secondary:hover {
+      background: var(--bg-muted);
+      border-color: var(--border-default);
+    }
+
+    #status {
+      font-size: 11px;
+      font-weight: 500;
+      text-align: center;
+      min-height: 16px;
+      margin-top: 7px;
+      color: var(--success);
+      font-variant-numeric: tabular-nums;
+    }
   </style>
 </head>
 <body>
-  <h3>IndoCaption</h3>
+  <header class="header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <path d="M2.5 5h11M2.5 9h7M2.5 13h9" />
+        </svg>
+      </span>
+      <h1 class="brand-title">IndoCaption</h1>
+    </div>
+    <span class="version-tag">v2.2</span>
+  </header>
 
-  <label for="lang">Target Official Language (22 Scheduled)</label>
-  <select id="lang">
-    <option value="as">Assamese (অসমীয়া)</option>
-    <option value="bn">Bengali (বাংলা)</option>
-    <option value="brx">Bodo (बड़ो)</option>
-    <option value="doi">Dogri (डोगरी)</option>
-    <option value="gu">Gujarati (ગુજરાતી)</option>
-    <option value="hi">Hindi (हिन्दी)</option>
-    <option value="kn" selected>Kannada (ಕನ್ನಡ)</option>
-    <option value="ks">Kashmiri (کٲشُر)</option>
-    <option value="kok">Konkani (कोंकणी)</option>
-    <option value="mai">Maithili (मैथिली)</option>
-    <option value="ml">Malayalam (മലയാളം)</option>
-    <option value="mni">Manipuri / Meitei (ꯃꯩꯇꯩꯂꯣꯟ)</option>
-    <option value="mr">Marathi (मराठी)</option>
-    <option value="ne">Nepali (नेपाली)</option>
-    <option value="or">Odia (ଓଡ଼ିଆ)</option>
-    <option value="pa">Punjabi (ਪੰਜਾਬੀ)</option>
-    <option value="sa">Sanskrit (संस्कृतम्)</option>
-    <option value="sat">Santali (ᱥᱟᱱᱛᱟᱲᱤ)</option>
-    <option value="sd">Sindhi (सिन्धी / سنڌي)</option>
-    <option value="ta">Tamil (தமிழ்)</option>
-    <option value="te">Telugu (తెలుగు)</option>
-    <option value="ur">Urdu (اردو)</option>
-  </select>
+  <section class="section">
+    <div class="section-eyebrow">Translation</div>
 
-  <div class="toggle-row">
-    <input type="checkbox" id="useLocalNlp" checked />
-    <label for="useLocalNlp" style="margin:0;">Use Local Kannada NLP Server</label>
-  </div>
+    <div class="field">
+      <label for="lang">Target language <span class="field-hint">(22 scheduled)</span></label>
+      <select id="lang">
+        <option value="as">Assamese (অসমীয়া)</option>
+        <option value="bn">Bengali (বাংলা)</option>
+        <option value="brx">Bodo (बड़ो)</option>
+        <option value="doi">Dogri (डोगरी)</option>
+        <option value="gu">Gujarati (ગુજરાતી)</option>
+        <option value="hi">Hindi (हिन्दी)</option>
+        <option value="kn" selected>Kannada (ಕನ್ನಡ)</option>
+        <option value="ks">Kashmiri (کٲشُر)</option>
+        <option value="kok">Konkani (कोंकणी)</option>
+        <option value="mai">Maithili (मैथिली)</option>
+        <option value="ml">Malayalam (മലയാളം)</option>
+        <option value="mni">Manipuri / Meitei (ꯃꯩꯇꯩꯂꯣꯟ)</option>
+        <option value="mr">Marathi (मराठी)</option>
+        <option value="ne">Nepali (नेपाली)</option>
+        <option value="or">Odia (ଓଡ଼ିଆ)</option>
+        <option value="pa">Punjabi (ਪੰਜਾਬੀ)</option>
+        <option value="sa">Sanskrit (संस्कृतम्)</option>
+        <option value="sat">Santali (ᱥᱟᱱᱛᱟᱲᱤ)</option>
+        <option value="sd">Sindhi (सिन्धी / سنڌي)</option>
+        <option value="ta">Tamil (தமிழ்)</option>
+        <option value="te">Telugu (తెలుగు)</option>
+        <option value="ur">Urdu (اردو)</option>
+      </select>
+    </div>
 
-  <label for="nlpEndpoint">Local NLP Server URL</label>
-  <input type="text" id="nlpEndpoint" value="http://127.0.0.1:8000" />
+    <div class="field">
+      <div class="switch-row">
+        <label for="useLocalNlp">Use local Kannada NLP server</label>
+        <span class="switch">
+          <input type="checkbox" id="useLocalNlp" checked />
+          <span class="switch-track"></span>
+        </span>
+      </div>
+    </div>
 
-  <label for="captionColor">Live Transcript Color</label>
-  <div class="color-row">
-    <input type="color" id="captionColor" value="#ffffff" title="Pick custom transcript color" />
-    <button type="button" class="swatch-btn" data-color="#ffffff" style="background:#ffffff;" title="Crisp White"></button>
-    <button type="button" class="swatch-btn" data-color="#7dd3fc" style="background:#7dd3fc;" title="Sky Cyan"></button>
-    <button type="button" class="swatch-btn" data-color="#86efac" style="background:#86efac;" title="Mint Green"></button>
-    <button type="button" class="swatch-btn" data-color="#fde047" style="background:#fde047;" title="Warm Yellow"></button>
-    <button type="button" class="swatch-btn" data-color="#f9a8d4" style="background:#f9a8d4;" title="Soft Pink"></button>
-  </div>
+    <div class="field" id="endpointField">
+      <label for="nlpEndpoint">Local server endpoint</label>
+      <input type="text" class="mono-input" id="nlpEndpoint" value="http://127.0.0.1:8000" />
+    </div>
 
-  <label for="apiKey">Gemini API Key (Fallback + Quizzes/Summaries)</label>
-  <input type="password" id="apiKey" placeholder="AIzaSy..." />
+    <div class="field">
+      <label for="apiKey">Gemini API key <span class="field-hint">(fallback, quizzes &amp; summaries)</span></label>
+      <input type="password" id="apiKey" placeholder="AIzaSy..." autocomplete="off" />
+    </div>
+  </section>
 
-  <div class="toggle-row">
-    <input type="checkbox" id="preserveStem" checked />
-    <label for="preserveStem" style="margin:0;">Keep STEM / Code terms in English</label>
-  </div>
+  <section class="section">
+    <div class="section-eyebrow">Display</div>
 
-  <div class="toggle-row">
-    <input type="checkbox" id="enabled" checked />
-    <label for="enabled" style="margin:0;">Enable Overlay</label>
-  </div>
+    <div class="field">
+      <label for="captionColor">Caption text ink</label>
+      <div class="color-row">
+        <div class="color-picker-wrap">
+          <input type="color" id="captionColor" value="#193448" title="Pick custom ink color" />
+          <span class="color-hex" id="colorHexLabel">#193448</span>
+        </div>
+        <div class="swatches">
+          <button type="button" class="swatch-btn selected" data-color="#193448" style="background:#193448;" title="Slate"></button>
+          <button type="button" class="swatch-btn" data-color="#286784" style="background:#286784;" title="Ocean"></button>
+          <button type="button" class="swatch-btn" data-color="#2e6b56" style="background:#2e6b56;" title="Forest"></button>
+          <button type="button" class="swatch-btn" data-color="#92552b" style="background:#92552b;" title="Copper"></button>
+          <button type="button" class="swatch-btn" data-color="#70518a" style="background:#70518a;" title="Plum"></button>
+        </div>
+      </div>
+    </div>
 
-  <button id="saveBtn">Apply Settings</button>
-  <button id="offlineBtn" class="secondary-btn">Download Chrome Offline Pack (Backup)</button>
-  <div id="status"></div>
+    <div class="switch-row">
+      <label for="preserveStem">Preserve STEM &amp; code terms in English</label>
+      <span class="switch">
+        <input type="checkbox" id="preserveStem" checked />
+        <span class="switch-track"></span>
+      </span>
+    </div>
+
+    <div class="switch-row">
+      <label for="enabled">Enable video overlay</label>
+      <span class="switch">
+        <input type="checkbox" id="enabled" checked />
+        <span class="switch-track"></span>
+      </span>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <button id="saveBtn" class="btn-primary">Apply settings</button>
+    <button id="offlineBtn" class="btn-secondary">Download Chrome offline pack</button>
+    <div id="status" role="status" aria-live="polite"></div>
+  </footer>
 
   <script src="popup.js"></script>
 </body>
