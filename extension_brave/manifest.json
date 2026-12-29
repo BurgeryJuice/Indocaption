@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "IndoCaption — Bilingual STEM Subtitles",
+  "version": "2.2",
+  "description": "Extracts timed lecture transcripts, translates into Indian languages while preserving STEM terminology in English, and syncs to video playback.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://generativelanguage.googleapis.com/*",
+    "http://127.0.0.1:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.youtube.com/*",
+        "*://*.coursera.org/*",
+        "*://*.nptel.ac.in/*",
+        "*://*.swayam.gov.in/*",
+        "*://*.udemy.com/*"
+      ],
+      "js": ["page_hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.youtube.com/*",
+        "*://*.coursera.org/*",
+        "*://*.nptel.ac.in/*",
+        "*://*.swayam.gov.in/*",
+        "*://*.udemy.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

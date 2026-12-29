@@ -3,6 +3,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const useLocalNlp = document.getElementById("useLocalNlp");
   const nlpEndpoint = document.getElementById("nlpEndpoint");
   const endpointField = document.getElementById("endpointField");
+  const nlpMasker = document.getElementById("nlpMasker");
+  const maskerField = document.getElementById("maskerField");
   const captionColorInput = document.getElementById("captionColor");
   const colorHexLabel = document.getElementById("colorHexLabel");
   const apiKeyInput = document.getElementById("apiKey");
@@ -46,6 +48,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const isActive = useLocalNlp.checked;
     nlpEndpoint.disabled = !isActive;
     endpointField.style.opacity = isActive ? "1" : "0.6";
+    nlpMasker.disabled = !isActive;
+    maskerField.style.opacity = isActive ? "1" : "0.6";
   }
 
   function setStatus(message, tone = "success", clearAfterMs = 0) {
@@ -68,6 +72,7 @@ document.addEventListener("DOMContentLoaded", () => {
       targetLang: "kn",
       useLocalNlp: true,
       nlpEndpoint: "http://127.0.0.1:8000",
+      nlpMasker: "spacy_hybrid",
       captionColor: "#193448",
       apiKey: "",
       preserveStem: true,
@@ -77,6 +82,7 @@ document.addEventListener("DOMContentLoaded", () => {
       langSelect.value = prefs.targetLang;
       useLocalNlp.checked = prefs.useLocalNlp;
       nlpEndpoint.value = prefs.nlpEndpoint || "http://127.0.0.1:8000";
+      nlpMasker.value = prefs.nlpMasker === "gliner" ? "gliner" : "spacy_hybrid";
       syncColorUI(normalizeColorForLightTheme(prefs.captionColor));
       apiKeyInput.value = prefs.apiKey;
       preserveStem.checked = prefs.preserveStem;
@@ -103,6 +109,7 @@ document.addEventListener("DOMContentLoaded", () => {
         targetLang: langSelect.value,
         useLocalNlp: useLocalNlp.checked,
         nlpEndpoint: nlpEndpoint.value.trim() || "http://127.0.0.1:8000",
+        nlpMasker: nlpMasker.value === "gliner" ? "gliner" : "spacy_hybrid",
         captionColor: captionColorInput.value,
         apiKey: apiKeyInput.value.trim(),
         preserveStem: preserveStem.checked,

@@ -266,9 +266,13 @@
 
     .switch input {
       opacity: 0;
-      width: 0;
-      height: 0;
       position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      cursor: pointer;
+      z-index: 1;
     }
 
     .switch-track {
@@ -404,16 +408,24 @@
     <div class="field">
       <div class="switch-row">
         <label for="useLocalNlp">Use local Kannada NLP server</label>
-        <span class="switch">
+        <label class="switch">
           <input type="checkbox" id="useLocalNlp" checked />
           <span class="switch-track"></span>
-        </span>
+        </label>
       </div>
     </div>
 
     <div class="field" id="endpointField">
       <label for="nlpEndpoint">Local server endpoint</label>
       <input type="text" class="mono-input" id="nlpEndpoint" value="http://127.0.0.1:8000" />
+    </div>
+
+    <div class="field" id="maskerField">
+      <label for="nlpMasker">STEM term masker <span class="field-hint">(local NLP)</span></label>
+      <select id="nlpMasker">
+        <option value="spacy_hybrid" selected>spaCy Hybrid (fast, lexicon + POS + NER)</option>
+        <option value="gliner">GLiNER Zero-Shot NER (open-vocab, slower)</option>
+      </select>
     </div>
 
     <div class="field">
@@ -444,18 +456,18 @@
 
     <div class="switch-row">
       <label for="preserveStem">Preserve STEM &amp; code terms in English</label>
-      <span class="switch">
+      <label class="switch">
         <input type="checkbox" id="preserveStem" checked />
         <span class="switch-track"></span>
-      </span>
+      </label>
     </div>
 
     <div class="switch-row">
       <label for="enabled">Enable video overlay</label>
-      <span class="switch">
+      <label class="switch">
         <input type="checkbox" id="enabled" checked />
         <span class="switch-track"></span>
-      </span>
+      </label>
     </div>
   </section>
 

@@ -3,3 +3,6 @@ uvicorn==0.34.0
 numpy
 onnxruntime
 sentencepiece
+spacy>=3.7.0
+# Optional zero-shot open-vocab NER (for masker="gliner" / INDOCAPTION_MASKER=gliner):
+# gliner>=0.2.10

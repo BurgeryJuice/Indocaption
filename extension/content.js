@@ -12,7 +12,8 @@
     preserveStem: true,
     enabled: true,
     useLocalNlp: true,
-    nlpEndpoint: "http://127.0.0.1:8000"
+    nlpEndpoint: "http://127.0.0.1:8000",
+    nlpMasker: "spacy_hybrid"
   };
   let prefsLoaded = false;
   let pendingCues = null;
@@ -1277,28 +1278,51 @@
     } catch (_) {}
   }
 
+  function getNormalizedMasker() {
+    return prefs.nlpMasker === "gliner" ? "gliner" : "spacy_hybrid";
+  }
+
+  function getLocalEngineLabel(masker = getNormalizedMasker()) {
+    return masker === "gliner" ? "KN · GLiNER" : "KN · spaCy";
+  }
+
   function updateEngineToggleUI() {
     const isKannadaNlp = prefs.targetLang === "kn" && prefs.useLocalNlp;
+    const activeMasker = getNormalizedMasker();
+    const localLabel = getLocalEngineLabel(activeMasker);
     engineToggleBtn.classList.toggle("nlp-on", isKannadaNlp);
     if (prefs.targetLang === "kn") {
-      engineLabelText.textContent = prefs.useLocalNlp ? "KN NLP" : "Gemini";
-      engineToggleBtn.title = prefs.useLocalNlp
-        ? `Using Local Kannada NLP (${prefs.nlpEndpoint}). Click to switch to Gemini API.`
-        : "Using Gemini API. Click to switch to Local Kannada NLP.";
+      engineLabelText.textContent = prefs.useLocalNlp ? localLabel : "Gemini";
+      if (!prefs.useLocalNlp) {
+        engineToggleBtn.title = `Using Gemini API. Click to switch to KN · spaCy.`;
+      } else if (activeMasker === "spacy_hybrid") {
+        engineToggleBtn.title = `Using Local Kannada NLP (KN · spaCy, ${prefs.nlpEndpoint}). Click to switch to KN · GLiNER.`;
+      } else {
+        engineToggleBtn.title = `Using Local Kannada NLP (KN · GLiNER, ${prefs.nlpEndpoint}). Click to switch to Gemini API.`;
+      }
     } else {
       engineLabelText.textContent = "Gemini";
-      engineToggleBtn.title = "Local NLP is tuned for Kannada (kn). Using Gemini API for this language.";
+      engineToggleBtn.title = "Local NLP is tuned for Kannada (kn). Click to switch to KN · spaCy.";
     }
   }
 
   engineToggleBtn.addEventListener("click", () => {
+    // Cycle: KN · spaCy -> KN · GLiNER -> Gemini -> KN · spaCy
     if (prefs.targetLang !== "kn") {
       prefs.targetLang = "kn";
       prefs.useLocalNlp = true;
-      safeStorageSet({ targetLang: "kn", useLocalNlp: true });
+      prefs.nlpMasker = "spacy_hybrid";
+      safeStorageSet({ targetLang: "kn", useLocalNlp: true, nlpMasker: "spacy_hybrid" });
+    } else if (prefs.useLocalNlp && getNormalizedMasker() === "spacy_hybrid") {
+      prefs.nlpMasker = "gliner";
+      safeStorageSet({ useLocalNlp: true, nlpMasker: "gliner" });
+    } else if (prefs.useLocalNlp && getNormalizedMasker() === "gliner") {
+      prefs.useLocalNlp = false;
+      safeStorageSet({ useLocalNlp: false });
     } else {
-      prefs.useLocalNlp = !prefs.useLocalNlp;
-      safeStorageSet({ useLocalNlp: prefs.useLocalNlp });
+      prefs.useLocalNlp = true;
+      prefs.nlpMasker = "spacy_hybrid";
+      safeStorageSet({ useLocalNlp: true, nlpMasker: "spacy_hybrid" });
     }
     updateEngineToggleUI();
     if (activeCues.length > 0) {
@@ -1493,6 +1517,29 @@
   // =========================================================================
   // LOCAL KANNADA NLP BACKEND (FastAPI + STEM Masker + Indic-Translate-Mini)
   // =========================================================================
+  function requestLocalTranslateViaBackground(baseUrl, body) {
+    const extApi = globalThis.browser || globalThis.chrome;
+    if (!extApi?.runtime?.sendMessage) return Promise.resolve(null);
+    const msg = { type: "INDOCAPTION_LOCAL_TRANSLATE", baseUrl, body };
+    return new Promise((resolve) => {
+      try {
+        if (globalThis.browser?.runtime?.sendMessage) {
+          extApi.runtime.sendMessage(msg).then(
+            (resp) => resolve(resp || null),
+            () => resolve(null)
+          );
+        } else {
+          extApi.runtime.sendMessage(msg, (resp) => {
+            if (extApi.runtime?.lastError) return resolve(null);
+            resolve(resp || null);
+          });
+        }
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
   async function translateWithLocalKannadaNLP(lines, preserveStem, signal) {
     const baseUrl = (prefs.nlpEndpoint || "http://127.0.0.1:8000").replace(/\/+$/, "");
     const indexedInput = {};
@@ -1500,23 +1547,38 @@
       indexedInput[String(idx)] = line;
     });
 
-    const res = await fetch(`${baseUrl}/translate_batch`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal,
-      body: JSON.stringify({
-        lines: indexedInput,
-        preserve_stem: Boolean(preserveStem),
-        source_lang: "en",
-        target_lang: "kn"
-      })
-    });
+    const reqBody = {
+      lines: indexedInput,
+      preserve_stem: Boolean(preserveStem),
+      source_lang: "en",
+      target_lang: "kn",
+      masker: getNormalizedMasker()
+    };
 
-    if (!res.ok) {
-      throw new Error(`LOCAL_NLP_HTTP_${res.status}`);
+    // Route through extension background worker first (bypasses Brave Shields,
+    // HTTPS -> HTTP mixed-content blocking, and Private Network Access restrictions).
+    let parsed = null;
+    const bgResp = await requestLocalTranslateViaBackground(baseUrl, reqBody);
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    if (bgResp) {
+      if (!bgResp.ok) {
+        throw new Error(`LOCAL_NLP_HTTP_${bgResp.status || 0}`);
+      }
+      parsed = bgResp.data;
+    } else {
+      const res = await fetch(`${baseUrl}/translate_batch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify(reqBody)
+      });
+
+      if (!res.ok) {
+        throw new Error(`LOCAL_NLP_HTTP_${res.status}`);
+      }
+
+      parsed = await res.json();
     }
-
-    const parsed = await res.json();
     const mapObj =
       parsed && typeof parsed.translations === "object" ? parsed.translations : parsed;
 
@@ -3141,8 +3203,10 @@ ${JSON.stringify(indexedInput)}`;
     const jobId = ++translationJobId;
 
     const { targetLang, preserveStem, apiKey, useLocalNlp } = prefs;
+    const activeMasker = getNormalizedMasker();
+    const localLabel = getLocalEngineLabel(activeMasker);
     const preferKannadaNlp = targetLang === "kn" && Boolean(useLocalNlp);
-    const engineTag = preferKannadaNlp ? "kn_nlp" : "gemini";
+    const engineTag = preferKannadaNlp ? `kn_nlp_${activeMasker}` : "gemini";
     let localNlpAvailable = preferKannadaNlp;
 
     const diskMap = await loadVideoCacheFromDisk(
@@ -3181,7 +3245,7 @@ ${JSON.stringify(indexedInput)}`;
     }
 
     if (batches.length === 0) {
-      activeEngineLabel = preferKannadaNlp ? "KN NLP" : "Gemini";
+      activeEngineLabel = preferKannadaNlp ? localLabel : "Gemini";
       hideStatus();
       return;
     }
@@ -3215,7 +3279,7 @@ ${JSON.stringify(indexedInput)}`;
       if (localNlpAvailable) {
         if (completedBatches === 0) {
           showStatus(
-            `Kannada NLP translating (${completedBatches + 1}/${totalBatches})...`,
+            `${localLabel} translating (${completedBatches + 1}/${totalBatches})...`,
             Math.round(((completedBatches + 1) / totalBatches) * 100)
           );
         }
@@ -3225,7 +3289,7 @@ ${JSON.stringify(indexedInput)}`;
             preserveStem,
             signal
           );
-          activeEngineLabel = "KN NLP";
+          activeEngineLabel = localLabel;
         } catch (err) {
           if (err.name === "AbortError" || signal.aborted) return;
           localNlpAvailable = false; // Server unreachable; seamlessly fall back to Gemini/Chrome AI
@@ -3315,11 +3379,16 @@ ${JSON.stringify(indexedInput)}`;
       lastRenderedIndex = -1;
       updateGlossaryBadge();
       syncToVideoTime();
+      const usedEngineTag = localNlpAvailable
+        ? `kn_nlp_${activeMasker}`
+        : activeEngineLabel === "Chrome AI"
+          ? "chrome_ai"
+          : "gemini";
       saveVideoCacheToDisk(
         currentVideoId,
         targetLang,
         preserveStem,
-        localNlpAvailable ? "kn_nlp" : "gemini",
+        usedEngineTag,
         activeCues
       );
 
@@ -3439,6 +3508,7 @@ ${JSON.stringify(indexedInput)}`;
   safeStorageGet(prefs).then((res) => {
     prefs = { ...prefs, ...res };
     prefs.captionColor = normalizeColorForLightTheme(prefs.captionColor);
+    prefs.nlpMasker = prefs.nlpMasker === "gliner" ? "gliner" : "spacy_hybrid";
     prefsLoaded = true;
     applyErgonomics();
     updateExportButtonsState();
@@ -3456,26 +3526,33 @@ ${JSON.stringify(indexedInput)}`;
   if (chrome?.storage?.onChanged) {
     chrome.storage.onChanged.addListener((changes) => {
       let retranslate = false;
-      if (changes.targetLang) {
+      if (changes.targetLang && changes.targetLang.newValue !== prefs.targetLang) {
         prefs.targetLang = changes.targetLang.newValue;
         retranslate = true;
       }
-      if (changes.useLocalNlp) {
+      if (changes.useLocalNlp && changes.useLocalNlp.newValue !== prefs.useLocalNlp) {
         prefs.useLocalNlp = changes.useLocalNlp.newValue;
         retranslate = true;
       }
-      if (changes.nlpEndpoint) {
+      if (changes.nlpEndpoint && changes.nlpEndpoint.newValue !== prefs.nlpEndpoint) {
         prefs.nlpEndpoint = changes.nlpEndpoint.newValue;
         retranslate = true;
+      }
+      if (changes.nlpMasker) {
+        const nextMasker = changes.nlpMasker.newValue === "gliner" ? "gliner" : "spacy_hybrid";
+        if (nextMasker !== prefs.nlpMasker) {
+          prefs.nlpMasker = nextMasker;
+          retranslate = true;
+        }
       }
       if (changes.captionColor) {
         applyCaptionColor(changes.captionColor.newValue);
       }
-      if (changes.apiKey) {
+      if (changes.apiKey && changes.apiKey.newValue !== prefs.apiKey) {
         prefs.apiKey = changes.apiKey.newValue;
         retranslate = true;
       }
-      if (changes.preserveStem) {
+      if (changes.preserveStem && changes.preserveStem.newValue !== prefs.preserveStem) {
         prefs.preserveStem = changes.preserveStem.newValue;
         retranslate = true;
       }

@@ -6,7 +6,12 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from stem_masker import mask_stem_terms, unmask_stem_terms
+from stem_masker import (
+    DEFAULT_STRATEGY,
+    get_masker_status,
+    mask_stem_terms,
+    unmask_stem_terms,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_DIR = BASE_DIR / "indic-translate-mini"
@@ -37,6 +42,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def add_private_network_header(request, call_next):
+    # Support Chromium/Brave Private Network Access preflights for https:// -> http://127.0.0.1.
+    response = await call_next(request)
+    if request.headers.get("access-control-request-private-network") == "true":
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
+
 MODEL_NAME = "sulabhkatiyar/indic-translate-mini (onnx-int8)"
 DEVICE = "cpu"
 SUPPORTED_TARGET_LANGS = ("as", "bn", "gu", "hi", "kn", "ml", "mr", "or", "pa", "ta", "te")
@@ -47,11 +61,15 @@ translator = Translator.load(MODEL_DIR, TOKENIZER_DIR, backend="onnx", threads=1
 print("Indic translation model ready!")
 
 
+SUPPORTED_MASKERS = frozenset(("spacy_hybrid", "regex", "gliner"))
+
+
 class BatchRequest(BaseModel):
     lines: Dict[str, str]
     preserve_stem: bool = True
     source_lang: str = "en"
     target_lang: str = "kn"
+    masker: str = DEFAULT_STRATEGY
 
 
 @app.get("/")
@@ -66,7 +84,12 @@ def root():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "model": MODEL_NAME, "device": DEVICE}
+    return {
+        "status": "ok",
+        "model": MODEL_NAME,
+        "device": DEVICE,
+        "masker": get_masker_status(),
+    }
 
 
 @app.post("/translate_batch")
@@ -82,15 +105,24 @@ def translate_batch(req: BatchRequest):
             status_code=400,
             detail="source_lang must be 'en' for English-to-Indic translation.",
         )
+    masker_strategy = req.masker.strip().lower()
+    if masker_strategy not in SUPPORTED_MASKERS:
+        supported_maskers = ", ".join(sorted(SUPPORTED_MASKERS))
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported masker '{req.masker}'. Supported strategies: {supported_maskers}.",
+        )
 
     keys = list(req.lines)
+    if not keys:
+        return {"translations": {}}
     raw_texts = [req.lines[key] for key in keys]
 
     masked_texts = []
     token_lists = []
     for text in raw_texts:
         if req.preserve_stem:
-            masked_text, tokens = mask_stem_terms(text)
+            masked_text, tokens = mask_stem_terms(text, strategy=masker_strategy)
             masked_texts.append(masked_text)
             token_lists.append(tokens)
         else:
